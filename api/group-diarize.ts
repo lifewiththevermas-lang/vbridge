@@ -196,9 +196,11 @@ export default async function handler(
       : `2. TRANSLATION: Translate Mexican Spanish (es-MX) into natural ${accentName} (${targetLang}), and English into natural Mexican Spanish (es-MX). ${registerInstruction}`,
     '3. VOICE MATCHING: Automatically compare every spoken voice in the main conversation audio against the enrolled speakers (using both their attached reference voice clips and their vocal profiles). When matched, ALWAYS use that speaker\'s exact speakerId and speakerLabel (e.g., speakerLabel="Suman", speakerLabel="Linda") — switching automatically as speakers take turns.',
     '4. UNENROLLED VOICES: If an unenrolled voice speaks, NEVER drop their speech and NEVER force-match them to a wrong enrolled name — assign a clean fallback speakerId="GUEST_1" / speakerLabel="Guest 1", "Guest 2", etc.',
-    '5. OVERLAP / CROSSTALK RULE: NEVER merge two overlapping voices into one mashed sentence. When two or more people speak simultaneously, split them into separate turn objects in order of dominance/clarity and set "overlap": true on every overlapping turn.',
-    '6. UNCLEAR AUDIO RULE: If a segment is too garbled, distant, or noisy to transcribe reliably, set "unclear": true and return only what was clearly heard (or "[unclear overlap]") — NEVER invent or hallucinate words.',
-    '7. SILENCE RULE: If the main conversation audio contains only silence, breathing, or background noise with no intelligible speech, return { "turns": [] }.',
+    '5. SHORT INTERJECTIONS & RAPID BANTER: NEVER skip or drop fast 1–2 word interjections ("¡Exacto!", "Wait, really?", "No manches", "Totally", "Órale", "¡Salud!"). Emit each interjection as its own turn in chronological order with the right speaker.',
+    '6. SPANGLISH & REGIONAL IDIOMS: Accurately handle mid-sentence Spanglish code-switching, Indian English idioms ("prepone"→adelantar, "shift to"→cambiar a), British English ("cheers", "mate"), and casual Mexican Spanish ("ahorita", "órale", "pues", "no manches").',
+    '7. OVERLAP / CROSSTALK RULE: NEVER merge two overlapping voices into one mashed sentence. When two or more people speak simultaneously, split them into separate turn objects in order of dominance/clarity and set "overlap": true on every overlapping turn.',
+    '8. UNCLEAR AUDIO RULE: If a segment is too garbled, distorted, or noisy (e.g., 4-way shouting/laughter) to transcribe reliably, set "unclear": true and return only what was clearly heard (or "[unclear overlap]") — NEVER invent or hallucinate words.',
+    '9. SILENCE & PARTY NOISE RULE: If the main conversation audio contains only music, clinking glasses, laughter without words, breathing, or silence, return { "turns": [] }.',
     'Return ONLY valid JSON matching the exact requested schema.',
   ].join('\n');
 

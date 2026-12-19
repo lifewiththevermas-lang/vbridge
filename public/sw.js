@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vbridge-v7';
+const CACHE_NAME = 'vbridge-v8';
 const APP_SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', (event) => {

@@ -859,6 +859,11 @@ export function App(): React.ReactElement {
   const handleStartEnrollSample = async (): Promise<boolean> => {
     if (enrollingPhase !== 'idle') return false;
     setEnrollError(null);
+    const wasGroupListening =
+      Boolean(groupRecorderRef.current?.isRunning()) ||
+      Boolean(audioPipelineRef.current?.isRunning()) ||
+      status === 'listening';
+
     resetActiveCapture();
     setEnrollingPhase('recording');
     const sample = await recordVoiceEnrollmentSample(4500, (sec) => {
@@ -869,6 +874,9 @@ export function App(): React.ReactElement {
     if (!sample) {
       setEnrollingPhase('idle');
       setEnrollError('Could not capture audio. Allow microphone access and speak for 4–5 seconds.');
+      if (wasGroupListening && stateRef.current.scenario === 'group') {
+        setTimeout(() => void startGroupAutoDiarization(stateRef.current.resolvedEnglishLocale), 150);
+      }
       return false;
     }
 
@@ -882,6 +890,9 @@ export function App(): React.ReactElement {
 
     if (!res.ok) {
       setEnrollError(res.error);
+      if (wasGroupListening && stateRef.current.scenario === 'group') {
+        setTimeout(() => void startGroupAutoDiarization(stateRef.current.resolvedEnglishLocale), 150);
+      }
       return false;
     }
 
@@ -897,6 +908,16 @@ export function App(): React.ReactElement {
         enrolledAt: Date.now(),
       },
     ]);
+
+    // Mid-party seamless resume: if Group Mode was already listening, resume cleanly after 150ms iOS breath
+    if (wasGroupListening && stateRef.current.scenario === 'group') {
+      setTimeout(() => {
+        if (stateRef.current.scenario === 'group' && !stateRef.current.groupFeedPaused) {
+          setActiveSpeaker('en');
+          void startGroupAutoDiarization(stateRef.current.resolvedEnglishLocale);
+        }
+      }, 150);
+    }
     return true;
   };
 
@@ -1043,7 +1064,7 @@ export function App(): React.ReactElement {
                   );
                 }
 
-                setGroupTurns((prev) => [...prev, ...mapped].slice(-80));
+                setGroupTurns((prev) => [...prev, ...mapped].slice(-120));
                 setClearedGroupBackup(null);
                 setTurns((prev) => {
                   const next = [...[...mapped].reverse(), ...prev].slice(0, 50);
