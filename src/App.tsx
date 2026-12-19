@@ -151,6 +151,7 @@ export function App(): React.ReactElement {
   const [clearedGroupBackup, setClearedGroupBackup] = useState<TranscriptTurn[] | null>(null);
   const undoClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const groupRecorderRef = useRef<GroupAudioRecorder | null>(null);
+  const groupWasListeningBeforePauseRef = useRef(false);
   const diarizeQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   // Phone Call Mode State
@@ -906,9 +907,63 @@ export function App(): React.ReactElement {
   const handleToggleGroupFeedPaused = () => {
     setGroupFeedPaused((prev) => {
       const next = !prev;
-      groupRecorderRef.current?.setPaused(next);
+      if (next) {
+        // Release MediaStream tracks immediately on Pause so iOS Safari never locks the mic
+        const wasActive =
+          Boolean(groupRecorderRef.current?.isRunning()) ||
+          Boolean(audioPipelineRef.current?.isRunning());
+        groupWasListeningBeforePauseRef.current = wasActive;
+        groupRecorderRef.current?.stop();
+        audioPipelineRef.current?.stop();
+        setDiarizingChunk(false);
+        setActiveSpeaker(null);
+        setStatus('paused');
+      } else if (groupWasListeningBeforePauseRef.current) {
+        groupWasListeningBeforePauseRef.current = false;
+        void startGroupAutoDiarization(resolvedEnglishLocale);
+      } else {
+        setStatus('idle');
+      }
       return next;
     });
+  };
+
+  const handleToggleGroupListening = () => {
+    const isGroupListening =
+      Boolean(groupRecorderRef.current?.isRunning()) ||
+      Boolean(audioPipelineRef.current?.isRunning()) ||
+      status === 'listening' ||
+      status === 'translating';
+
+    if (isGroupListening) {
+      groupWasListeningBeforePauseRef.current = false;
+      groupChunkerRef.current?.forceFlush('manual');
+      groupRecorderRef.current?.stop();
+      audioPipelineRef.current?.stop();
+      setDiarizingChunk(false);
+      setActiveSpeaker(null);
+      setStatus('idle');
+      return;
+    }
+
+    setNotice(null);
+    setGroupFeedPaused(false);
+    if (!ttsService.isUnlocked()) {
+      ttsService.unlockAudio(false);
+    }
+    setAudioUnlocked(true);
+    ttsService.stop();
+    audioPipelineRef.current?.stop();
+    groupRecorderRef.current?.stop();
+    groupChunkerRef.current?.reset(false);
+    setActiveSpeaker('en');
+
+    if (diarizationMode === 'auto' && online && GroupAudioRecorder.isSupported()) {
+      void startGroupAutoDiarization(resolvedEnglishLocale);
+    } else {
+      const started = audioPipelineRef.current?.start(resolvedEnglishLocale);
+      if (!started) setActiveSpeaker(null);
+    }
   };
 
   const startGroupAutoDiarization = async (fallbackLocale: LocaleCode) => {
@@ -927,6 +982,7 @@ export function App(): React.ReactElement {
                 audioBase64,
                 mimeType,
                 targetLang: cur.resolvedEnglishLocale,
+                autoDetectLanguage: true,
                 enrolledSpeakers: enrolledSpeakersRef.current,
                 accent: cur.resolvedEnglishLocale,
                 tone: cur.tone,
@@ -1015,7 +1071,7 @@ export function App(): React.ReactElement {
           audioPipelineRef.current?.start(fallbackLocale);
         },
       },
-      8500
+      7000
     );
 
     groupRecorderRef.current = recorder;
@@ -1999,9 +2055,9 @@ export function App(): React.ReactElement {
       </main>
 
       {/* =================================================================
-          ROW 4: SLIM VOICE & SPEED MICRO-ROW (h-7 single horizontal line)
+          ROW 4: SLIM VOICE & SPEED MICRO-ROW (hidden in Group Mode)
          ================================================================= */}
-      {appMode === 'face_to_face' && (
+      {appMode === 'face_to_face' && scenario !== 'group' && (
         <div className="h-7 shrink-0 w-full max-w-full min-w-0 overflow-hidden flex items-center justify-between gap-1.5">
           <div
             className="inline-flex items-center gap-1 min-w-0 shrink"
@@ -2068,9 +2124,63 @@ export function App(): React.ReactElement {
       )}
 
       {/* =================================================================
-          ROW 5: SHARP PRIMARY MIC BUTTONS (h-12 / 48px side-by-side)
+          ROW 5: PRIMARY MIC CONTROLS
+          - Group Mode: Single full-width Hands-Free "Start Group Listening"
+          - 1:1 & Market: Side-by-side Speak English (Teal) + Hablar Español (Amber)
          ================================================================= */}
-      {appMode === 'face_to_face' && (
+      {appMode === 'face_to_face' && scenario === 'group' && (
+        <div className="h-12 shrink-0 w-full max-w-full min-w-0">
+          <div className="relative h-12 w-full min-w-0">
+            {(status === 'listening' || status === 'translating') && (
+              <span
+                aria-hidden="true"
+                className="vb-mic-pulse respect-motion pointer-events-none absolute inset-0 rounded-xl border-2 border-rose-400"
+              />
+            )}
+            <button
+              type="button"
+              onClick={handleToggleGroupListening}
+              aria-pressed={status === 'listening' || status === 'translating'}
+              className={`relative w-full h-12 rounded-xl px-3 flex items-center justify-center gap-2 font-extrabold shadow-md cursor-pointer ${
+                status === 'listening' || status === 'translating'
+                  ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                  : 'bg-teal-500 hover:bg-teal-400 text-slate-950'
+              }`}
+            >
+              {status === 'listening' || status === 'translating' ? (
+                <>
+                  <span
+                    aria-hidden="true"
+                    className="w-2.5 h-2.5 rounded-full bg-white animate-pulse shrink-0"
+                  />
+                  <span className="text-xs sm:text-sm truncate">
+                    Listening Live • Tap to Stop
+                  </span>
+                  <span className="vb-eq shrink-0 text-white" aria-hidden="true">
+                    <span />
+                    <span />
+                    <span />
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Mic className="w-4 h-4 shrink-0" />
+                  <span className="flex flex-col items-start sm:flex-row sm:items-center sm:gap-2 min-w-0 leading-tight">
+                    <span className="text-xs sm:text-sm font-extrabold truncate">
+                      Start Group Listening
+                    </span>
+                    <span className="text-[10px] font-semibold opacity-80 truncate">
+                      Auto-detects speaker &amp; language
+                    </span>
+                  </span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {appMode === 'face_to_face' && scenario !== 'group' && (
         <div className="h-12 shrink-0 w-full max-w-full min-w-0 grid grid-cols-2 gap-2">
           <div className="relative h-12 min-w-0">
             {isListeningEn && (

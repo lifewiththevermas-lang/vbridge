@@ -145,6 +145,7 @@ export async function diarizeGroupSegment(params: {
   audioBase64: string;
   mimeType: string;
   targetLang: EnglishLocale;
+  autoDetectLanguage?: boolean;
   enrolledSpeakers: EnrolledSpeaker[];
   accent: EnglishLocale;
   tone: MexicoTone;
@@ -161,6 +162,7 @@ export async function diarizeGroupSegment(params: {
         audioBase64: params.audioBase64,
         mimeType: params.mimeType,
         targetLang: params.targetLang,
+        autoDetectLanguage: params.autoDetectLanguage ?? true,
         accent: params.accent,
         tone: params.tone,
         enrolledSpeakers: params.enrolledSpeakers.map((s) => ({
@@ -307,7 +309,7 @@ export class GroupAudioRecorder {
   private readonly segmentMs: number;
   private readonly callbacks: GroupRecorderCallbacks;
 
-  constructor(callbacks: GroupRecorderCallbacks, segmentMs = 8500) {
+  constructor(callbacks: GroupRecorderCallbacks, segmentMs = 7000) {
     this.callbacks = callbacks;
     this.segmentMs = segmentMs;
   }

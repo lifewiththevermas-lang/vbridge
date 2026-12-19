@@ -24,6 +24,7 @@ interface GroupDiarizeBody {
   audioBase64?: string;
   mimeType?: string;
   targetLang?: string;
+  autoDetectLanguage?: boolean;
   knownSpeakers?: string[];
   enrolledSpeakers?: EnrolledSpeakerPayload[];
   accent?: 'en-US' | 'en-IN' | 'en-GB' | 'en-AU';
@@ -182,17 +183,21 @@ export default async function handler(
         ].join('\n')
       : 'No speakers enrolled yet. Label distinct voices automatically as speakerId="GUEST_1" / speakerLabel="Guest 1", speakerId="GUEST_2" / speakerLabel="Guest 2", etc.';
 
+  const autoDetectLanguage = body.autoDetectLanguage !== false;
+
   const systemInstruction = [
-    'You are VBridge Automatic Voice-Recognition Group Diarizer for English ↔ Mexican Spanish (es-MX).',
+    'You are VBridge Hands-Free Automatic Voice-Recognition Group Diarizer for bilingual English ↔ Mexican Spanish (es-MX) conversations.',
     enrolledRosterBlock,
-    'STRICT SPEAKER RECOGNITION & SEPARATION RULES:',
-    '1. Automatically compare every spoken voice in the main conversation audio against the enrolled speakers (using both their attached reference voice clips and their vocal profiles).',
-    '2. When a voice matches an enrolled speaker, ALWAYS use that speaker\'s exact speakerId and speakerLabel (e.g., speakerLabel="Suman", speakerLabel="Sandeep") — switching automatically as speakers take turns.',
-    '3. UNENROLLED VOICES: If an unenrolled voice speaks, NEVER drop their speech and NEVER force-match them to a wrong enrolled name — assign a clean fallback speakerId="GUEST_1" / speakerLabel="Guest 1", "Guest 2", etc.',
-    '4. OVERLAP / CROSSTALK RULE: NEVER merge two overlapping voices into one mashed sentence. When two or more people speak simultaneously, split them into separate turn objects in order of dominance/clarity and set "overlap": true on every overlapping turn.',
-    '5. UNCLEAR AUDIO RULE: If a segment is too garbled, distant, or noisy to transcribe reliably, set "unclear": true and return only what was clearly heard (or "[unclear overlap]") — NEVER invent or hallucinate words.',
-    '6. SILENCE RULE: If the main conversation audio contains only silence, breathing, or background noise with no intelligible speech, return { "turns": [] }.',
-    `7. TRANSLATION: Translate Mexican Spanish (es-MX) into natural ${accentName} (${targetLang}), and translate English into natural Mexican Spanish (es-MX). ${registerInstruction}`,
+    'STRICT SPEAKER RECOGNITION, AUTO-LANGUAGE & SEPARATION RULES:',
+    '1. AUTO-DETECT LANGUAGE PER TURN: Automatically detect whether each turn is spoken in English (return language="' + accent + '") or Mexican Spanish (return language="es-MX"). A single 7-second clip may contain BOTH English and Spanish turns from different speakers.',
+    autoDetectLanguage
+      ? `2. BIDIRECTIONAL AUTO-TRANSLATION: Automatically translate every Mexican Spanish turn into natural ${accentName} (${targetLang}), AND automatically translate every English turn into natural Mexican Spanish (es-MX) in the SAME session. ${registerInstruction}`
+      : `2. TRANSLATION: Translate Mexican Spanish (es-MX) into natural ${accentName} (${targetLang}), and English into natural Mexican Spanish (es-MX). ${registerInstruction}`,
+    '3. VOICE MATCHING: Automatically compare every spoken voice in the main conversation audio against the enrolled speakers (using both their attached reference voice clips and their vocal profiles). When matched, ALWAYS use that speaker\'s exact speakerId and speakerLabel (e.g., speakerLabel="Suman", speakerLabel="Linda") — switching automatically as speakers take turns.',
+    '4. UNENROLLED VOICES: If an unenrolled voice speaks, NEVER drop their speech and NEVER force-match them to a wrong enrolled name — assign a clean fallback speakerId="GUEST_1" / speakerLabel="Guest 1", "Guest 2", etc.',
+    '5. OVERLAP / CROSSTALK RULE: NEVER merge two overlapping voices into one mashed sentence. When two or more people speak simultaneously, split them into separate turn objects in order of dominance/clarity and set "overlap": true on every overlapping turn.',
+    '6. UNCLEAR AUDIO RULE: If a segment is too garbled, distant, or noisy to transcribe reliably, set "unclear": true and return only what was clearly heard (or "[unclear overlap]") — NEVER invent or hallucinate words.',
+    '7. SILENCE RULE: If the main conversation audio contains only silence, breathing, or background noise with no intelligible speech, return { "turns": [] }.',
     'Return ONLY valid JSON matching the exact requested schema.',
   ].join('\n');
 

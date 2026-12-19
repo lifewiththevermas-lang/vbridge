@@ -263,14 +263,14 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
                   : 'bg-indigo-400'
             }`}
           />
-          <span className="truncate">
+          <span className="truncate font-semibold">
             {feedPaused
-              ? 'Feed paused'
+              ? 'Paused'
               : diarizingChunk
-                ? 'Matching voices & overlap…'
-                : enrolledSpeakers.length > 0
-                  ? `Auto-ID (${enrolledSpeakers.length} enrolled) • Muted`
-                  : 'Auto voice-ID • Muted default'}
+                ? 'Transcribing...'
+                : isListening
+                  ? 'Listening (auto speaker + language)'
+                  : 'Ready • Tap Start to listen'}
           </span>
         </div>
 
@@ -362,8 +362,9 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
             <Users className="w-6 h-6 text-indigo-400 opacity-80" />
             <p className="text-sm font-bold">Automatic Group Voice Recognition</p>
             <p className="text-xs vb-text-muted max-w-xs leading-relaxed">
-              Tap <strong>+ Add Speaker</strong> to enroll anyone with a 4–5s voice sample, or
-              tap a mic button to start — voices switch automatically with zero tapping.
+              Tap <strong>+ Add Speaker</strong> to enroll voices, then tap{' '}
+              <strong>Start Group Listening</strong> below — speaker &amp; language switch
+              automatically.
             </p>
           </div>
         ) : (
