@@ -67,6 +67,12 @@ import { AccountSecurityPanel } from './components/AccountSecurityPanel';
 import { GroupModeStage } from './components/GroupModeStage';
 import { MarketModeStage, MarketQuickPill } from './components/MarketModeStage';
 import { AuthUser, MASTER_ADMIN_USERNAME, authService } from './services/authService';
+import {
+  GroupAudioRecorder,
+  VoiceEnrollmentSample,
+  diarizeGroupSegment,
+  recordVoiceEnrollmentSample,
+} from './services/groupAudioService';
 
 const SIMPLE_SESSION_ID = 'vozbridge-en-mx-history';
 
@@ -127,11 +133,20 @@ export function App(): React.ReactElement {
 
   // Group Mode State
   const [activeGroupSpeaker, setActiveGroupSpeaker] = useState<GroupSpeakerId>('S1');
+  const [speakerNames, setSpeakerNames] = useState<Record<string, string>>({});
+  const [diarizationMode, setDiarizationMode] = useState<'auto' | 'manual_fallback'>(() =>
+    GroupAudioRecorder.isSupported() ? 'auto' : 'manual_fallback'
+  );
+  const [diarizingChunk, setDiarizingChunk] = useState(false);
+  const [voiceSample, setVoiceSample] = useState<VoiceEnrollmentSample | null>(null);
+  const [voiceTaggingCountdown, setVoiceTaggingCountdown] = useState<number | null>(null);
   const [groupFeedPaused, setGroupFeedPaused] = useState(false);
   const [groupAudioEnabled, setGroupAudioEnabled] = useState(false); // muted by default in Group mode
   const [groupTurns, setGroupTurns] = useState<TranscriptTurn[]>([]);
   const [clearedGroupBackup, setClearedGroupBackup] = useState<TranscriptTurn[] | null>(null);
   const undoClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const groupRecorderRef = useRef<GroupAudioRecorder | null>(null);
+  const diarizeQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   // Phone Call Mode State
   const [autoTranslateCaller, setAutoTranslateCaller] = useState(true);
@@ -737,6 +752,7 @@ export function App(): React.ReactElement {
     return () => {
       unsubscribeTts();
       pipeline.destroy();
+      groupRecorderRef.current?.stop();
       chunker.reset(true);
       groupChunker.reset(true);
       ttsService.stop();
@@ -782,8 +798,10 @@ export function App(): React.ReactElement {
       callerPauseTimerRef.current = null;
     }
     audioPipelineRef.current?.stop();
+    groupRecorderRef.current?.stop();
     ttsService.stop();
     clearSpeechBuffer();
+    setDiarizingChunk(false);
     setActiveSpeaker(null);
     setNotice(null);
     setStatus('idle');
@@ -837,6 +855,161 @@ export function App(): React.ReactElement {
     }
     setGroupTurns(clearedGroupBackup);
     setClearedGroupBackup(null);
+  };
+
+  const handleRenameSpeaker = (speakerId: string, newLabel: string) => {
+    setSpeakerNames((prev) => {
+      const next = { ...prev };
+      if (!newLabel.trim()) {
+        delete next[speakerId];
+      } else {
+        next[speakerId] = newLabel.trim();
+      }
+      return next;
+    });
+  };
+
+  const handleTagMyVoice = async () => {
+    if (voiceTaggingCountdown !== null) return;
+    resetActiveCapture();
+    const sample = await recordVoiceEnrollmentSample(4000, (sec) => {
+      setVoiceTaggingCountdown(sec > 0 ? sec : null);
+    });
+    setVoiceTaggingCountdown(null);
+    if (sample) {
+      setVoiceSample(sample);
+    } else {
+      setNotice({
+        kind: 'audio_capture',
+        title: 'Voice sample not captured',
+        message: 'Allow microphone access to tag your voice as "Me" in Group Mode.',
+      });
+    }
+  };
+
+  const handleClearMyVoice = () => {
+    setVoiceSample(null);
+  };
+
+  const handleToggleGroupFeedPaused = () => {
+    setGroupFeedPaused((prev) => {
+      const next = !prev;
+      groupRecorderRef.current?.setPaused(next);
+      return next;
+    });
+  };
+
+  const startGroupAutoDiarization = async (fallbackLocale: LocaleCode) => {
+    groupRecorderRef.current?.stop();
+    const recorder = new GroupAudioRecorder(
+      {
+        onSegmentReady: (audioBase64, mimeType) => {
+          diarizeQueueRef.current = diarizeQueueRef.current.then(async () => {
+            const cur = stateRef.current;
+            if (cur.appMode !== 'face_to_face' || cur.scenario !== 'group' || cur.groupFeedPaused) {
+              return;
+            }
+            setDiarizingChunk(true);
+            try {
+              const knownNames = Object.values(speakerNames).filter(Boolean);
+              const res = await diarizeGroupSegment({
+                audioBase64,
+                mimeType,
+                targetLang: cur.resolvedEnglishLocale,
+                knownSpeakers: knownNames,
+                accent: cur.resolvedEnglishLocale,
+                tone: cur.tone,
+                voiceSample,
+              });
+
+              if (res === null) {
+                // /api/group-diarize unavailable (offline / local Vite dev) — gracefully fall back to manual STT
+                setDiarizationMode('manual_fallback');
+                recorder.stop();
+                audioPipelineRef.current?.start(fallbackLocale);
+                return;
+              }
+
+              setLastLatencyMs(res.latencyMs);
+              setLastAdapter('gemini');
+
+              if (res.turns.length > 0) {
+                const now = Date.now();
+                const mapped: TranscriptTurn[] = res.turns.map((t, idx) => {
+                  const isSpanishSource = t.language.toLowerCase().startsWith('es');
+                  const sourceLoc: LocaleCode = isSpanishSource
+                    ? 'es-MX'
+                    : cur.resolvedEnglishLocale;
+                  const targetLoc: LocaleCode = isSpanishSource
+                    ? cur.resolvedEnglishLocale
+                    : 'es-MX';
+                  return {
+                    id: `grp-${now}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+                    timestamp: now + idx,
+                    corridor: 'mexico',
+                    speaker: isSpanishSource ? 'local' : 'en',
+                    sourceLocale: sourceLoc,
+                    targetLocale: targetLoc,
+                    sourceText: t.originalText,
+                    translatedText: t.translatedText,
+                    adapter: 'gemini',
+                    latencyMs: res.latencyMs,
+                    tone: cur.tone,
+                    groupSpeaker: t.speakerId as GroupSpeakerId,
+                    speakerLabel: t.speakerLabel,
+                    overlap: t.overlap,
+                    unclear: t.unclear,
+                  };
+                });
+
+                setGroupTurns((prev) => [...prev, ...mapped].slice(-60));
+                setClearedGroupBackup(null);
+                setTurns((prev) => {
+                  const next = [...[...mapped].reverse(), ...prev].slice(0, 50);
+                  persistHistory(next);
+                  return next;
+                });
+
+                if (cur.currentUser) {
+                  authService.recordTranslationActivity(cur.currentUser.id);
+                }
+
+                if (cur.groupAudioEnabled) {
+                  for (const turn of mapped) {
+                    if (!turn.unclear && turn.translatedText) {
+                      speakText(
+                        turn.translatedText,
+                        turn.targetLocale,
+                        false,
+                        undefined,
+                        cur.settings.ttsRate
+                      );
+                    }
+                  }
+                }
+              }
+            } finally {
+              setDiarizingChunk(false);
+            }
+          });
+        },
+        onError: () => {
+          setDiarizationMode('manual_fallback');
+          audioPipelineRef.current?.start(fallbackLocale);
+        },
+      },
+      8500
+    );
+
+    groupRecorderRef.current = recorder;
+    const ok = await recorder.start();
+    if (ok) {
+      setStatus('listening');
+    } else {
+      setDiarizationMode('manual_fallback');
+      const sttOk = audioPipelineRef.current?.start(fallbackLocale);
+      if (!sttOk) setActiveSpeaker(null);
+    }
   };
 
   const handleToggleCallerMic = () => {
@@ -968,8 +1141,11 @@ export function App(): React.ReactElement {
     if (isSameActive) {
       if (scenario === 'group') {
         groupChunkerRef.current?.forceFlush('manual');
+        groupRecorderRef.current?.stop();
         audioPipelineRef.current?.stop();
+        setDiarizingChunk(false);
         setActiveSpeaker(null);
+        setStatus('idle');
       } else if (scenario === 'market') {
         // Market mode: stopping mic immediately translates & displays on the flash-card
         void handleTranslateBufferNow();
@@ -1006,6 +1182,20 @@ export function App(): React.ReactElement {
     setActiveSpeaker(speaker);
 
     const locale: LocaleCode = speaker === 'en' ? resolvedEnglishLocale : 'es-MX';
+
+    // Group Mode: use rolling MediaRecorder -> /api/group-diarize when available,
+    // gracefully falling back to Web Speech STT + manual S1/S2/S3/Me pills otherwise.
+    if (
+      appMode === 'face_to_face' &&
+      scenario === 'group' &&
+      diarizationMode === 'auto' &&
+      online &&
+      GroupAudioRecorder.isSupported()
+    ) {
+      void startGroupAutoDiarization(locale);
+      return;
+    }
+
     const started = audioPipelineRef.current?.start(locale);
     if (!started) {
       setActiveSpeaker(null);
@@ -1473,8 +1663,17 @@ export function App(): React.ReactElement {
             turns={groupTurns}
             activeGroupSpeaker={activeGroupSpeaker}
             onSelectGroupSpeaker={handleSelectGroupSpeaker}
+            speakerNames={speakerNames}
+            onRenameSpeaker={handleRenameSpeaker}
+            diarizationMode={diarizationMode}
+            diarizingChunk={diarizingChunk}
+            voiceTagged={voiceSample !== null}
+            voiceTaggingCountdown={voiceTaggingCountdown}
+            onTagMyVoice={() => void handleTagMyVoice()}
+            onClearMyVoice={handleClearMyVoice}
+            onJumpToOneToOne={() => handleSelectScenario('one_to_one')}
             feedPaused={groupFeedPaused}
-            onToggleFeedPaused={() => setGroupFeedPaused((p) => !p)}
+            onToggleFeedPaused={handleToggleGroupFeedPaused}
             groupAudioEnabled={groupAudioEnabled}
             onToggleGroupAudio={() => setGroupAudioEnabled((a) => !a)}
             onClearFeed={handleClearGroupFeed}

@@ -4,7 +4,7 @@ export type AppMode = 'face_to_face' | 'phone_call';
 
 export type ScenarioMode = 'one_to_one' | 'group' | 'market';
 
-export type GroupSpeakerId = 'S1' | 'S2' | 'S3' | 'Me';
+export type GroupSpeakerId = 'S1' | 'S2' | 'S3' | 'S4' | 'S5' | 'Me' | (string & {});
 
 export type MexicoTone = 'casual' | 'formal' | 'direct';
 export type MexicoSubMode = 'headset' | 'split' | 'phrasebook';
@@ -66,6 +66,9 @@ export interface TranscriptTurn {
   spokenVoiceName?: string;
   spokenRate?: number;
   groupSpeaker?: GroupSpeakerId;
+  speakerLabel?: string;
+  overlap?: boolean;
+  unclear?: boolean;
 }
 
 export interface SavedSession {
