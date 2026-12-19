@@ -155,6 +155,28 @@ export async function diarizeGroupSegment(params: {
     return { status: 'transient_error', message: 'Offline — retrying next chunk' };
   }
 
+  // Keep total POST body well below Vercel's 4.5MB serverless limit even with 7+ enrolled speakers
+  const MAX_CLIENT_REF_BYTES = 2 * 1024 * 1024;
+  let usedRefBytes = 0;
+  const compactEnrolledSpeakers = params.enrolledSpeakers.map((s) => {
+    const sample = s.sampleAudioBase64 ?? '';
+    const canAttachAudio =
+      sample.length >= 350 &&
+      sample.length <= 450 * 1024 &&
+      usedRefBytes + sample.length <= MAX_CLIENT_REF_BYTES;
+    if (canAttachAudio) {
+      usedRefBytes += sample.length;
+    }
+    return {
+      speakerId: s.speakerId,
+      name: s.name,
+      voiceProfile: s.voiceProfile,
+      ...(canAttachAudio
+        ? { sampleAudioBase64: sample, sampleMimeType: s.sampleMimeType }
+        : {}),
+    };
+  });
+
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), params.timeoutMs ?? 15_000);
 
@@ -170,13 +192,7 @@ export async function diarizeGroupSegment(params: {
         autoDetectLanguage: params.autoDetectLanguage ?? true,
         accent: params.accent,
         tone: params.tone,
-        enrolledSpeakers: params.enrolledSpeakers.map((s) => ({
-          speakerId: s.speakerId,
-          name: s.name,
-          voiceProfile: s.voiceProfile,
-          sampleAudioBase64: s.sampleAudioBase64,
-          sampleMimeType: s.sampleMimeType,
-        })),
+        enrolledSpeakers: compactEnrolledSpeakers,
       }),
     });
 

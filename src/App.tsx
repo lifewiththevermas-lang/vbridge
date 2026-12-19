@@ -1064,7 +1064,7 @@ export function App(): React.ReactElement {
                   );
                 }
 
-                setGroupTurns((prev) => [...prev, ...mapped].slice(-120));
+                setGroupTurns((prev) => [...prev, ...mapped].slice(-300));
                 setClearedGroupBackup(null);
                 setTurns((prev) => {
                   const next = [...[...mapped].reverse(), ...prev].slice(0, 50);

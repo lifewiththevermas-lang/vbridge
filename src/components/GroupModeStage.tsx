@@ -412,6 +412,7 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
                   data-speaker={displayLabel}
                   data-overlap={isOverlap ? 'true' : 'false'}
                   data-unclear={isUnclear ? 'true' : 'false'}
+                  style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 72px' }}
                   className={`vb-subtle rounded-lg px-2.5 py-2 border-l-4 ${theme.borderCls} space-y-0.5 shrink-0 ${
                     isUnclear ? 'opacity-75 border border-dashed border-amber-400/45' : ''
                   }`}
