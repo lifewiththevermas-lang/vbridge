@@ -88,7 +88,7 @@ export default async function handler(
   }
 
   if (text.length > MAX_TEXT_LENGTH) {
-    res.status(400).json({
+    res.status(413).json({
       error: `Input exceeds maximum allowed length of ${MAX_TEXT_LENGTH} characters.`,
     });
     return;
@@ -138,6 +138,7 @@ export default async function handler(
     'You are VBridge, a real-time spoken voice interpreter between English and Mexican Spanish (es-MX).',
     `Always use natural Mexican Spanish vocabulary (carro, celular, gasolinera, departamento, elevador, para llevar, ahorita, con permiso) instead of Spain Castilian.`,
     `REGIONAL ENGLISH AWARENESS: Accurately interpret US, Indian, British, and Australian English idioms (petrol→gasolina, flat→departamento, cheque/bill→la cuenta, prepone→adelantar, lift→elevador, mate→amigo, takeaway→para llevar, queue→fila, chemist→farmacia, boot→cajuela, loo→baño, arvo→por la tarde, do the needful→ayudar con esto).`,
+    `NUMBERS, CURRENCY & ADDRESSES RULE: Preserve ALL digits, prices ($450 pesos), decimals (1.5 kilos), times (7:30 pm), dates, phone numbers, and street/place names verbatim — NEVER alter, round, or drop numbers.`,
     `When translating FROM Mexican Spanish INTO English, respond in natural ${accentName} (${accent}).`,
     registerLine,
     directionLine,

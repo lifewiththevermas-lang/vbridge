@@ -13,7 +13,7 @@ export interface GroupDiarizedTurn {
 export type GroupDiarizeOutcome =
   | { status: 'ok'; turns: GroupDiarizedTurn[]; latencyMs: number }
   | { status: 'unavailable' }
-  | { status: 'transient_error'; message: string };
+  | { status: 'transient_error'; message: string; rateLimited?: boolean };
 
 export interface EnrolledSpeaker {
   speakerId: string;
@@ -217,9 +217,13 @@ export async function diarizeGroupSegment(params: {
     }
 
     if (!response.ok) {
+      const rateLimited = response.status === 429;
       return {
         status: 'transient_error',
-        message: payload.error || `Server busy (${response.status}) — retrying next chunk`,
+        rateLimited,
+        message: rateLimited
+          ? 'Rate limited (429) — cooling down…'
+          : payload.error || `Server busy (${response.status}) — retrying next chunk`,
       };
     }
 

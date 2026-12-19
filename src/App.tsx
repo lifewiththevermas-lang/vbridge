@@ -153,6 +153,8 @@ export function App(): React.ReactElement {
   const undoClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const groupRecorderRef = useRef<GroupAudioRecorder | null>(null);
   const groupWasListeningBeforePauseRef = useRef(false);
+  const diarizeBackoffUntilRef = useRef(0);
+  const diarizeBackoffStepRef = useRef(0);
   const diarizeQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   // Phone Call Mode State
@@ -998,6 +1000,9 @@ export function App(): React.ReactElement {
             if (cur.appMode !== 'face_to_face' || cur.scenario !== 'group' || cur.groupFeedPaused) {
               return;
             }
+            if (Date.now() < diarizeBackoffUntilRef.current) {
+              return;
+            }
             setDiarizingChunk(true);
             try {
               const res = await diarizeGroupSegment({
@@ -1019,11 +1024,18 @@ export function App(): React.ReactElement {
               }
 
               if (res.status === 'transient_error') {
-                // Non-blocking retry hint: keep MediaRecorder rolling continuously for the next 7s chunk
+                // Exponential backoff on 429 rate limits; keep MediaRecorder rolling continuously
+                if (res.rateLimited) {
+                  diarizeBackoffStepRef.current = Math.min(3, diarizeBackoffStepRef.current + 1);
+                  const waitMs = 7000 * Math.pow(2, diarizeBackoffStepRef.current - 1);
+                  diarizeBackoffUntilRef.current = Date.now() + waitMs;
+                }
                 setDiarizeRetryHint(res.message);
                 return;
               }
 
+              diarizeBackoffUntilRef.current = 0;
+              diarizeBackoffStepRef.current = 0;
               setDiarizeRetryHint(null);
               setLastLatencyMs(res.latencyMs);
               setLastAdapter('gemini');

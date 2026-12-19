@@ -104,7 +104,7 @@ export default async function handler(
   }
 
   if (audioBase64.length > MAX_BASE64_LENGTH) {
-    res.status(400).json({ error: 'Voice sample exceeds maximum allowed size.' });
+    res.status(413).json({ error: 'Voice sample exceeds maximum allowed size.' });
     return;
   }
 
