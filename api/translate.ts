@@ -118,7 +118,7 @@ export default async function handler(
     tone === 'formal'
       ? 'REGISTER: Formal polite Mexican Spanish using "usted" (doctors, banks, landlords, elders).'
       : tone === 'direct'
-        ? 'REGISTER: Direct & concise — short, clear phrasing ideal for loud markets, grocery stores, and taxis.'
+        ? 'REGISTER: Direct & short everyday Mexican Spanish for loud streets, markets, and tianguis — strip filler words (um, uh, well, like, I was wondering if) and return punchy, concise, arm\'s-length readable phrasing.'
         : 'REGISTER: Casual Mexican Spanish using "tú" — warm, natural everyday Mexico phrasing.';
 
   const directionLine =

@@ -489,7 +489,7 @@ export class GeminiTranslationAdapter implements TranslationAdapter {
         );
       } else {
         lines.push(
-          'REGISTER: Direct & concise — short, clear phrasing ideal for noisy taxis, buses, and busy markets.'
+          'REGISTER: Direct & short everyday Mexican Spanish for loud streets, markets, and tianguis — strip filler words (um, uh, well, like, I was wondering if) and return punchy, concise, arm\'s-length readable phrasing.'
         );
       }
     } else {

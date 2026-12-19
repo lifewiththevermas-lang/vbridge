@@ -130,6 +130,8 @@ export function App(): React.ReactElement {
   const [groupFeedPaused, setGroupFeedPaused] = useState(false);
   const [groupAudioEnabled, setGroupAudioEnabled] = useState(false); // muted by default in Group mode
   const [groupTurns, setGroupTurns] = useState<TranscriptTurn[]>([]);
+  const [clearedGroupBackup, setClearedGroupBackup] = useState<TranscriptTurn[] | null>(null);
+  const undoClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Phone Call Mode State
   const [autoTranslateCaller, setAutoTranslateCaller] = useState(true);
@@ -493,7 +495,8 @@ export function App(): React.ReactElement {
         });
 
         if (cur.appMode === 'face_to_face' && cur.scenario === 'group') {
-          setGroupTurns((prev) => [turn, ...prev].slice(0, 50));
+          setGroupTurns((prev) => [...prev, turn].slice(-60));
+          setClearedGroupBackup(null);
         }
 
         if (cur.currentUser) {
@@ -744,7 +747,7 @@ export function App(): React.ReactElement {
   useEffect(() => {
     const effectiveConfidence =
       appMode === 'face_to_face' && scenario === 'market'
-        ? Math.max(settings.minConfidence, 0.62)
+        ? Math.max(settings.minConfidence, 0.65)
         : settings.minConfidence;
     audioPipelineRef.current?.configure({
       minConfidence: effectiveConfidence,
@@ -794,8 +797,46 @@ export function App(): React.ReactElement {
   const handleSelectScenario = (nextScenario: ScenarioMode) => {
     if (appMode === 'face_to_face' && scenario === nextScenario) return;
     resetActiveCapture();
+    chunkerRef.current?.reset(true);
+    groupChunkerRef.current?.reset(true);
+    setIsTranslating(false);
+    setCardFlipped(false);
+    if (nextScenario === 'group') {
+      setGroupAudioEnabled(false);
+      setGroupFeedPaused(false);
+    }
     setAppMode('face_to_face');
     setScenario(nextScenario);
+  };
+
+  const handleSelectGroupSpeaker = (nextSpeaker: GroupSpeakerId) => {
+    if (nextSpeaker === activeGroupSpeaker) return;
+    // Flush any pending chunk under the previous speaker before switching tags
+    if (scenario === 'group') {
+      groupChunkerRef.current?.forceFlush('manual');
+    }
+    setActiveGroupSpeaker(nextSpeaker);
+  };
+
+  const handleClearGroupFeed = () => {
+    if (groupTurns.length === 0) return;
+    if (undoClearTimerRef.current) clearTimeout(undoClearTimerRef.current);
+    setClearedGroupBackup(groupTurns);
+    setGroupTurns([]);
+    undoClearTimerRef.current = setTimeout(() => {
+      setClearedGroupBackup(null);
+      undoClearTimerRef.current = null;
+    }, 5000);
+  };
+
+  const handleUndoClearGroupFeed = () => {
+    if (!clearedGroupBackup) return;
+    if (undoClearTimerRef.current) {
+      clearTimeout(undoClearTimerRef.current);
+      undoClearTimerRef.current = null;
+    }
+    setGroupTurns(clearedGroupBackup);
+    setClearedGroupBackup(null);
   };
 
   const handleToggleCallerMic = () => {
@@ -929,6 +970,9 @@ export function App(): React.ReactElement {
         groupChunkerRef.current?.forceFlush('manual');
         audioPipelineRef.current?.stop();
         setActiveSpeaker(null);
+      } else if (scenario === 'market') {
+        // Market mode: stopping mic immediately translates & displays on the flash-card
+        void handleTranslateBufferNow();
       } else if (settings.autoTranslateOnPause) {
         chunkerRef.current?.forceFlush('manual');
         audioPipelineRef.current?.stop();
@@ -1428,12 +1472,14 @@ export function App(): React.ReactElement {
           <GroupModeStage
             turns={groupTurns}
             activeGroupSpeaker={activeGroupSpeaker}
-            onSelectGroupSpeaker={setActiveGroupSpeaker}
+            onSelectGroupSpeaker={handleSelectGroupSpeaker}
             feedPaused={groupFeedPaused}
             onToggleFeedPaused={() => setGroupFeedPaused((p) => !p)}
             groupAudioEnabled={groupAudioEnabled}
             onToggleGroupAudio={() => setGroupAudioEnabled((a) => !a)}
-            onClearFeed={() => setGroupTurns([])}
+            onClearFeed={handleClearGroupFeed}
+            canUndoClear={clearedGroupBackup !== null}
+            onUndoClear={handleUndoClearGroupFeed}
             interimText={interimText}
             status={status}
             onReplayTurn={(t) =>
@@ -1445,19 +1491,23 @@ export function App(): React.ReactElement {
             latestTurn={latestTurn}
             status={status}
             cardFlipped={cardFlipped}
-            copiedId={copiedId}
+            trimmedLiveSpeech={fullBufferedText.length >= 3 ? fullBufferedText : ''}
+            isTranslating={isTranslating}
+            onTranslateLiveNow={() => void handleTranslateBufferNow()}
             onToggleFlip={() => setCardFlipped((f) => !f)}
-            onReplay={() =>
-              latestTurn &&
-              speakText(
-                latestTurn.translatedText,
-                latestTurn.targetLocale,
-                true,
-                latestTurn.detectedVoiceGender,
-                settings.ttsRate
-              )
-            }
-            onCopy={() => latestTurn && void handleCopy(latestTurn.id, latestTurn.translatedText)}
+            onSpeakLoud={() => {
+              if (latestTurn) {
+                speakText(
+                  latestTurn.translatedText,
+                  latestTurn.targetLocale,
+                  true,
+                  latestTurn.detectedVoiceGender,
+                  settings.ttsRate
+                );
+              } else {
+                speakText('¿Cuánto cuesta?', 'es-MX', true, undefined, settings.ttsRate);
+              }
+            }}
             onTapMarketPill={handleTapMarketPill}
           />
         ) : showBufferOverlay ? (
