@@ -1,0 +1,253 @@
+import { GoogleGenAI } from '@google/genai';
+
+interface VercelRequestLike {
+  method?: string;
+  body?: unknown;
+}
+
+interface VercelResponseLike {
+  status(code: number): VercelResponseLike;
+  json(payload: unknown): void;
+  setHeader(name: string, value: string): void;
+  end(): void;
+}
+
+interface TranslateBody {
+  text?: string;
+  direction?: 'auto' | 'en_to_es' | 'es_to_en';
+  accent?: 'auto' | 'en-US' | 'en-IN' | 'en-GB' | 'en-AU';
+  tone?: 'casual' | 'formal' | 'direct';
+  sourceLang?: string;
+  targetLang?: string;
+  model?: 'gemini-3.5-flash-lite' | 'gemini-4-hydrogen';
+  rollingContext?: Array<{ speaker: string; source: string; translated: string }>;
+  glossaryTerms?: Array<{ term: string; notes?: string }>;
+}
+
+const MAX_TEXT_LENGTH = 5000;
+
+function accentDisplayName(locale: string): string {
+  switch (locale) {
+    case 'en-IN':
+      return 'Indian English';
+    case 'en-GB':
+      return 'British English';
+    case 'en-AU':
+      return 'Australian English';
+    case 'en-US':
+    default:
+      return 'US English';
+  }
+}
+
+function parseBody(raw: unknown): TranslateBody {
+  if (!raw) return {};
+  if (typeof raw === 'string') {
+    try {
+      return JSON.parse(raw) as TranslateBody;
+    } catch {
+      return {};
+    }
+  }
+  if (typeof raw === 'object') return raw as TranslateBody;
+  return {};
+}
+
+export default async function handler(
+  req: VercelRequestLike,
+  res: VercelResponseLike
+): Promise<void> {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed. Use POST /api/translate.' });
+    return;
+  }
+
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    res.status(503).json({
+      error: 'Server translation service is not configured (missing GEMINI_API_KEY).',
+      code: 'server_unconfigured',
+    });
+    return;
+  }
+
+  const body = parseBody(req.body);
+  const text = typeof body.text === 'string' ? body.text.trim() : '';
+
+  if (!text) {
+    res.status(400).json({ error: 'Missing required "text" field.' });
+    return;
+  }
+
+  if (text.length > MAX_TEXT_LENGTH) {
+    res.status(400).json({
+      error: `Input exceeds maximum allowed length of ${MAX_TEXT_LENGTH} characters.`,
+    });
+    return;
+  }
+
+  const accent =
+    body.accent === 'en-IN' ||
+    body.accent === 'en-GB' ||
+    body.accent === 'en-AU' ||
+    body.accent === 'en-US'
+      ? body.accent
+      : 'en-US';
+
+  const tone =
+    body.tone === 'formal' || body.tone === 'direct' || body.tone === 'casual'
+      ? body.tone
+      : 'casual';
+
+  const sourceLang = typeof body.sourceLang === 'string' ? body.sourceLang : accent;
+  const targetLang = typeof body.targetLang === 'string' ? body.targetLang : 'es-MX';
+  const direction = body.direction ?? 'auto';
+  const model =
+    body.model === 'gemini-4-hydrogen' ? 'gemini-4-hydrogen' : 'gemini-3.5-flash-lite';
+
+  const accentName = accentDisplayName(accent);
+  const registerLine =
+    tone === 'formal'
+      ? 'REGISTER: Formal polite Mexican Spanish using "usted" (doctors, banks, landlords, elders).'
+      : tone === 'direct'
+        ? 'REGISTER: Direct & concise — short, clear phrasing ideal for loud markets, grocery stores, and taxis.'
+        : 'REGISTER: Casual Mexican Spanish using "tú" — warm, natural everyday Mexico phrasing.';
+
+  const directionLine =
+    direction === 'auto'
+      ? `DIRECTION: Auto-detect whether the input is English (${accent}) or Mexican Spanish (es-MX) and translate to the opposite language.`
+      : `DIRECTION LOCKED: Translate strictly from ${sourceLang} to ${targetLang}.`;
+
+  const glossaryBlock =
+    Array.isArray(body.glossaryTerms) && body.glossaryTerms.length > 0
+      ? `PERSONAL GLOSSARY (preserve verbatim):\n${body.glossaryTerms
+          .slice(0, 25)
+          .map((g) => `- "${String(g.term)}"${g.notes ? ` (${String(g.notes)})` : ''}`)
+          .join('\n')}`
+      : '';
+
+  const systemInstruction = [
+    'You are VBridge, a real-time spoken voice interpreter between English and Mexican Spanish (es-MX).',
+    `Always use natural Mexican Spanish vocabulary (carro, celular, gasolinera, departamento, elevador, para llevar, ahorita, con permiso) instead of Spain Castilian.`,
+    `REGIONAL ENGLISH AWARENESS: Accurately interpret US, Indian, British, and Australian English idioms (petrol→gasolina, flat→departamento, cheque/bill→la cuenta, prepone→adelantar, lift→elevador, mate→amigo, takeaway→para llevar, queue→fila, chemist→farmacia, boot→cajuela, loo→baño, arvo→por la tarde, do the needful→ayudar con esto).`,
+    `When translating FROM Mexican Spanish INTO English, respond in natural ${accentName} (${accent}).`,
+    registerLine,
+    directionLine,
+    glossaryBlock,
+    'Return ONLY valid JSON matching the requested schema.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const contextPrefix =
+    Array.isArray(body.rollingContext) && body.rollingContext.length > 0
+      ? `Recent conversation context:\n${body.rollingContext
+          .slice(-3)
+          .map((c, idx) => `${idx + 1}. [${c.speaker}] "${c.source}" => "${c.translated}"`)
+          .join('\n')}\n\n`
+      : '';
+
+  const userPrompt = `${contextPrefix}Translate this utterance accurately:\n"${text}"`;
+
+  const started = Date.now();
+  try {
+    const ai = new GoogleGenAI({ apiKey });
+    const interaction = await ai.interactions.create({
+      model,
+      input: userPrompt,
+      system_instruction: systemInstruction,
+      store: false,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+        schema: {
+          type: 'object',
+          properties: {
+            translatedText: {
+              type: 'string',
+              description: 'Natural, spoken translation ready for Text-to-Speech.',
+            },
+            detectedTone: {
+              type: 'string',
+              enum: ['casual', 'formal', 'direct'],
+              description: 'Detected or applied conversational register.',
+            },
+            altPhrase: {
+              type: 'string',
+              description: 'Optional concise alternative phrasing in the target language.',
+            },
+            detectedSourceLocale: {
+              type: 'string',
+              enum: ['en-US', 'en-IN', 'en-GB', 'en-AU', 'es-MX'],
+            },
+            resolvedTargetLocale: {
+              type: 'string',
+              enum: ['en-US', 'en-IN', 'en-GB', 'en-AU', 'es-MX'],
+            },
+          },
+          required: ['translatedText', 'detectedTone'],
+        },
+      },
+    });
+
+    const rawText = interaction.output_text?.trim() ?? '';
+    if (!rawText) {
+      res.status(502).json({ error: 'Gemini returned an empty response.' });
+      return;
+    }
+
+    const jsonCandidate = rawText
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+
+    let translatedText = '';
+    let detectedTone: 'casual' | 'formal' | 'direct' = tone;
+    let altPhrase = '';
+    let detectedSourceLocale = sourceLang;
+    let resolvedTargetLocale = targetLang;
+
+    try {
+      const parsed = JSON.parse(jsonCandidate) as {
+        translatedText?: string;
+        translation?: string;
+        detectedTone?: 'casual' | 'formal' | 'direct';
+        altPhrase?: string;
+        detectedSourceLocale?: string;
+        resolvedTargetLocale?: string;
+      };
+      translatedText = (parsed.translatedText ?? parsed.translation ?? '').trim();
+      if (parsed.detectedTone) detectedTone = parsed.detectedTone;
+      if (typeof parsed.altPhrase === 'string') altPhrase = parsed.altPhrase.trim();
+      if (parsed.detectedSourceLocale) detectedSourceLocale = parsed.detectedSourceLocale;
+      if (parsed.resolvedTargetLocale) resolvedTargetLocale = parsed.resolvedTargetLocale;
+    } catch {
+      translatedText = rawText;
+    }
+
+    if (!translatedText) {
+      res.status(502).json({ error: 'Could not extract translatedText from Gemini output.' });
+      return;
+    }
+
+    res.status(200).json({
+      translatedText,
+      detectedTone,
+      altPhrase: altPhrase || undefined,
+      detectedSourceLocale,
+      resolvedTargetLocale,
+      latencyMs: Math.max(1, Date.now() - started),
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Server translation failed.';
+    res.status(502).json({ error: message });
+  }
+}

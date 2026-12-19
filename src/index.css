@@ -1,0 +1,279 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: 'Inter', 'Noto Sans Devanagari', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-devanagari: 'Noto Sans Devanagari', system-ui, -apple-system, sans-serif;
+}
+
+:root {
+  color-scheme: dark;
+  --bg-canvas: #0b1120;
+  --bg-card: #111827;
+  --bg-card-elevated: #1e293b;
+  --bg-card-hover: #1e293b;
+  --bg-subtle: #162033;
+  --border-color: rgba(255, 255, 255, 0.1);
+  --text-primary: #f8fafc;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --speaker-en: #14b8a6;
+  --speaker-en-soft: rgba(20, 184, 166, 0.14);
+  --speaker-en-border: rgba(20, 184, 166, 0.45);
+  --speaker-local: #f59e0b;
+  --speaker-local-soft: rgba(245, 158, 11, 0.14);
+  --speaker-local-border: rgba(245, 158, 11, 0.45);
+}
+
+html.light {
+  color-scheme: light;
+  --bg-canvas: #f8fafc;
+  --bg-card: #ffffff;
+  --bg-card-elevated: #ffffff;
+  --bg-card-hover: #f1f5f9;
+  --bg-subtle: #f1f5f9;
+  --border-color: rgba(203, 213, 225, 0.85);
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #475569;
+  --speaker-en: #0d9488;
+  --speaker-en-soft: rgba(13, 148, 136, 0.08);
+  --speaker-en-border: rgba(13, 148, 136, 0.45);
+  --speaker-local: #b45309;
+  --speaker-local-soft: rgba(217, 119, 6, 0.09);
+  --speaker-local-border: rgba(217, 119, 6, 0.45);
+}
+
+html,
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  overflow-x: hidden;
+  -webkit-tap-highlight-color: transparent;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+.vb-canvas {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+}
+
+.vb-card {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+}
+
+.vb-subtle {
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+}
+
+.vb-text-secondary {
+  color: var(--text-secondary);
+}
+
+.vb-text-muted {
+  color: var(--text-muted);
+}
+
+/* Safe-area helpers for iPhone notch / Dynamic Island / home indicator */
+.vb-safe-top {
+  padding-top: max(0.625rem, env(safe-area-inset-top));
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
+}
+
+.vb-safe-bottom {
+  padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
+}
+
+.vb-safe-x {
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
+}
+
+/* Tactile button press feedback */
+button:not(:disabled) {
+  transition-property: color, background-color, border-color, opacity, box-shadow, transform;
+  transition-duration: 140ms;
+}
+button:not(:disabled):active {
+  transform: scale(0.98);
+}
+
+/* Light-mode WCAG AA contrast hardening for pale Tailwind *-200/*-300 status badges */
+html.light .text-teal-300,
+html.light .text-teal-400 {
+  color: #0f766e !important;
+}
+html.light .text-amber-200,
+html.light .text-amber-300,
+html.light .text-amber-400 {
+  color: #92400e !important;
+}
+html.light .text-emerald-200,
+html.light .text-emerald-300,
+html.light .text-emerald-400 {
+  color: #047857 !important;
+}
+html.light .text-indigo-200,
+html.light .text-indigo-300,
+html.light .text-indigo-400 {
+  color: #4338ca !important;
+}
+html.light .text-rose-200,
+html.light .text-rose-300 {
+  color: #be123c !important;
+}
+html.light .bg-slate-700\/60,
+html.light .bg-slate-700\/70 {
+  background-color: #e2e8f0 !important;
+  color: #0f172a !important;
+}
+html.light .text-slate-200 {
+  color: #1e293b !important;
+}
+
+/* Safe Devanagari typography — prevents upper/lower matra clipping across all screen sizes */
+.font-devanagari {
+  font-family: var(--font-devanagari);
+  line-height: 1.75;
+  padding-top: 0.12em;
+  padding-bottom: 0.12em;
+  letter-spacing: 0.01em;
+}
+
+.font-devanagari-xl {
+  font-family: var(--font-devanagari);
+  line-height: 1.8;
+  padding-top: 0.16em;
+  padding-bottom: 0.16em;
+}
+
+/* Speaker color helpers */
+.vb-en-surface {
+  background-color: var(--speaker-en-soft);
+  border-color: var(--speaker-en-border);
+}
+
+.vb-local-surface {
+  background-color: var(--speaker-local-soft);
+  border-color: var(--speaker-local-border);
+}
+
+/* Focus visibility for WCAG AA+ keyboard navigation */
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+[role="option"]:focus-visible,
+[role="tab"]:focus-visible {
+  outline: 2px solid #14b8a6;
+  outline-offset: 2px;
+}
+
+/* Reduced motion support */
+.reduce-motion *,
+.reduce-motion *::before,
+.reduce-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .respect-motion {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+@keyframes vb-pulse-ring {
+  0% {
+    transform: scale(0.96);
+    opacity: 0.7;
+  }
+  70% {
+    transform: scale(1.1);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.1);
+    opacity: 0;
+  }
+}
+
+.vb-mic-pulse {
+  animation: vb-pulse-ring 1.7s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+}
+
+/* Animated Equalizer Bars for Speaking State */
+@keyframes vb-eq-bar {
+  0%, 100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.vb-eq {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 12px;
+}
+.vb-eq span {
+  width: 2.5px;
+  height: 100%;
+  border-radius: 9999px;
+  background-color: currentColor;
+  transform-origin: center;
+  animation: vb-eq-bar 0.75s ease-in-out infinite;
+}
+.vb-eq span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.vb-eq span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+/* Subtle Translating Shimmer */
+@keyframes vb-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.vb-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(99, 102, 241, 0.08) 25%,
+    rgba(99, 102, 241, 0.22) 50%,
+    rgba(99, 102, 241, 0.08) 75%
+  );
+  background-size: 200% 100%;
+  animation: vb-shimmer 1.6s infinite linear;
+}
+
+/* Custom thin scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.55);
+}

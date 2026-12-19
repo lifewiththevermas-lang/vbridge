@@ -1,0 +1,68 @@
+import { GlossaryTerm } from '../types';
+
+export const DEFAULT_GLOSSARY_TERMS: GlossaryTerm[] = [
+  {
+    id: 'gloss-dadi',
+    term: 'Dadi',
+    corridor: 'family',
+    category: 'family',
+    notes: 'Paternal grandmother — always keep as "Dadi" (दादी), never replace with generic Grandma unless helpful',
+    enabled: true,
+  },
+  {
+    id: 'gloss-nani',
+    term: 'Nani',
+    corridor: 'family',
+    category: 'family',
+    notes: 'Maternal grandmother — preserve warmly as "Nani" (नानी)',
+    enabled: true,
+  },
+  {
+    id: 'gloss-beta',
+    term: 'Beta',
+    corridor: 'family',
+    category: 'family',
+    notes: 'Affectionate term for child/grandchild ("Beta" / बेटा)',
+    enabled: true,
+  },
+  {
+    id: 'gloss-chhoti',
+    term: 'Chhoti',
+    corridor: 'family',
+    category: 'family',
+    notes: 'Family nickname for little granddaughter (छोटी)',
+    enabled: true,
+  },
+  {
+    id: 'gloss-noni',
+    term: 'Noni',
+    corridor: 'family',
+    category: 'family',
+    notes: 'Chhattisgarhi affectionate word for little girl / daughter (नोनी)',
+    enabled: true,
+  },
+  {
+    id: 'gloss-raipur',
+    term: 'Raipur',
+    corridor: 'family',
+    category: 'place',
+    notes: 'Hometown city in Chhattisgarh, India',
+    enabled: true,
+  },
+  {
+    id: 'gloss-reforma',
+    term: 'Paseo de la Reforma',
+    corridor: 'mexico',
+    category: 'place',
+    notes: 'Keep street address verbatim in Spanish & English',
+    enabled: true,
+  },
+  {
+    id: 'gloss-metformin',
+    term: 'Metformin 500mg',
+    corridor: 'all',
+    category: 'medical',
+    notes: 'Medication name & dosage — preserve exact name and mg',
+    enabled: true,
+  },
+];

@@ -1,0 +1,18 @@
+{
+  "name": "VBridge — Real-Time Voice Bridge",
+  "short_name": "VBridge",
+  "description": "Real-Time Voice Bridge — hands-free EN ↔ ES-MX interpretation with smart accent detection and zero-setup cloud AI.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0F172A",
+  "theme_color": "#0F172A",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

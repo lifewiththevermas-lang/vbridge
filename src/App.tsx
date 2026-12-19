@@ -1,0 +1,2368 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  AlertCircle,
+  BookOpen,
+  Check,
+  Copy,
+  Eye,
+  EyeOff,
+  History,
+  KeyRound,
+  Loader2,
+  Mic,
+  MicOff,
+  Moon,
+  PhoneCall,
+  RotateCw,
+  Send,
+  Settings,
+  ShieldCheck,
+  Square,
+  Sun,
+  Trash2,
+  Volume2,
+  X,
+} from 'lucide-react';
+import {
+  AppMode,
+  AppNotice,
+  AppSettings,
+  AudioTranslationResult,
+  EnglishAccent,
+  EnglishLocale,
+  GeminiModelId,
+  GroupSpeakerId,
+  LocaleCode,
+  MexicoTone,
+  PipelineStatus,
+  SavedSession,
+  ScenarioMode,
+  SpeakerSide,
+  TranscriptTurn,
+  TranslationAdapterId,
+  VoiceGender,
+  VoiceGenderPreference,
+} from './types';
+import {
+  ENGLISH_ACCENT_OPTIONS,
+  getEnglishAccentLabel,
+  resolveEnglishLocale,
+} from './data/accents';
+import { MEXICO_CATEGORIES, MEXICO_PHRASEBOOK } from './data/phrasebooks';
+import { AudioPipelineService } from './services/audioPipelineService';
+import { ChunkerFlushPayload, ChunkerService } from './services/chunkerService';
+import { storageService } from './services/storageService';
+import {
+  MISSING_KEY_MESSAGE,
+  TranslationError,
+  translationService,
+} from './services/translationService';
+import { resolveEffectiveGender, ttsService } from './services/ttsService';
+import { CustomDropdown, DropdownOption } from './components/CustomDropdown';
+import { PhoneCallView } from './components/PhoneCallView';
+import { AuthScreen } from './components/AuthScreen';
+import { AdminConsole } from './components/AdminConsole';
+import { AccountSecurityPanel } from './components/AccountSecurityPanel';
+import { GroupModeStage } from './components/GroupModeStage';
+import { MarketModeStage, MarketQuickPill } from './components/MarketModeStage';
+import { AuthUser, MASTER_ADMIN_USERNAME, authService } from './services/authService';
+
+const SIMPLE_SESSION_ID = 'vozbridge-en-mx-history';
+
+const MODEL_OPTIONS: DropdownOption<GeminiModelId>[] = [
+  {
+    value: 'gemini-3.5-flash-lite',
+    label: 'Gemini 3.5 Flash-Lite',
+    badge: 'Fastest',
+    description: 'Low-latency real-time translation with accent awareness.',
+  },
+  {
+    value: 'gemini-4-hydrogen',
+    label: 'Gemini 4 Hydrogen',
+    badge: 'Balanced',
+    description: 'Higher nuance for idioms, medical, or formal phrasing.',
+  },
+];
+
+function loadInitialHistory(): TranscriptTurn[] {
+  const sessions = storageService.getSessions();
+  const saved = sessions.find((s) => s.id === SIMPLE_SESSION_ID);
+  if (saved && Array.isArray(saved.turns)) {
+    return [...saved.turns].reverse();
+  }
+  return sessions
+    .filter((s) => s.corridor === 'mexico')
+    .flatMap((s) => s.turns)
+    .sort((a, b) => b.timestamp - a.timestamp)
+    .slice(0, 30);
+}
+
+function checkIsAdminRoute(): boolean {
+  if (typeof window === 'undefined') return false;
+  const hash = window.location.hash.toLowerCase();
+  const params = new URLSearchParams(window.location.search);
+  return hash === '#admin' || hash.startsWith('#admin/') || params.get('portal') === 'admin';
+}
+
+export function App(): React.ReactElement {
+  // Authentication & Hidden Admin Route Guard
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(() =>
+    authService.getCurrentUser()
+  );
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(checkIsAdminRoute);
+  const [isMasterAdmin, setIsMasterAdmin] = useState<boolean>(
+    () => authService.getAdminSession()?.username === MASTER_ADMIN_USERNAME
+  );
+
+  // Persistent user preferences & data
+  const [settings, setSettings] = useState<AppSettings>(() => storageService.getSettings());
+  const [tone, setTone] = useState<MexicoTone>('casual'); // 'casual' = Tú | 'formal' = Usted
+  const [turns, setTurns] = useState<TranscriptTurn[]>(loadInitialHistory);
+  const [glossary] = useState(() => storageService.getGlossary());
+
+  // Mode & Scenario State
+  const [appMode, setAppMode] = useState<AppMode>('face_to_face');
+  const [scenario, setScenario] = useState<ScenarioMode>('one_to_one');
+
+  // Group Mode State
+  const [activeGroupSpeaker, setActiveGroupSpeaker] = useState<GroupSpeakerId>('S1');
+  const [groupFeedPaused, setGroupFeedPaused] = useState(false);
+  const [groupAudioEnabled, setGroupAudioEnabled] = useState(false); // muted by default in Group mode
+  const [groupTurns, setGroupTurns] = useState<TranscriptTurn[]>([]);
+
+  // Phone Call Mode State
+  const [autoTranslateCaller, setAutoTranslateCaller] = useState(true);
+  const [audioResult, setAudioResult] = useState<AudioTranslationResult | null>(null);
+  const [audioBusy, setAudioBusy] = useState(false);
+  const [audioError, setAudioError] = useState<{
+    kind: 'missing_key' | 'offline' | 'api_error';
+    message: string;
+  } | null>(null);
+
+  // Live Interpreter State
+  const [status, setStatus] = useState<PipelineStatus>('idle');
+  const [activeSpeaker, setActiveSpeaker] = useState<SpeakerSide | null>(null);
+  const [bufferSpeaker, setBufferSpeaker] = useState<SpeakerSide | null>(null);
+  const [committedBuffer, setCommittedBuffer] = useState('');
+  const [interimText, setInterimText] = useState('');
+  const [detectedGender, setDetectedGender] = useState<VoiceGender>('unknown');
+  const [detectedMedianHz, setDetectedMedianHz] = useState<number | null>(null);
+  const [notice, setNotice] = useState<AppNotice | null>(null);
+  const [cardFlipped, setCardFlipped] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  // Bottom Dock & Slide-Up Sheets
+  const [typedInput, setTypedInput] = useState('');
+  const [isTranslating, setIsTranslating] = useState(false);
+  const [openSheet, setOpenSheet] = useState<'none' | 'phrases' | 'history'>('none');
+  const [phraseCategory, setPhraseCategory] = useState<string>('All');
+
+  // Compact Settings Modal
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [showKey, setShowKey] = useState(false);
+  const [testingKey, setTestingKey] = useState(false);
+  const [keyTestMsg, setKeyTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  // Telemetry & PWA Updates
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>(() => ttsService.getVoices());
+  const [online, setOnline] = useState<boolean>(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine
+  );
+  const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null);
+  const [lastAdapter, setLastAdapter] = useState<TranslationAdapterId | null>(null);
+  const [audioUnlocked, setAudioUnlocked] = useState<boolean>(() => ttsService.isUnlocked());
+  const [swUpdateAvailable, setSwUpdateAvailable] = useState(false);
+  const [retryPayload, setRetryPayload] = useState<{
+    text: string;
+    speakerOverride?: SpeakerSide | null;
+    autoDetect?: boolean;
+    detectedVoiceGender?: VoiceGender;
+    skipAutoSpeak?: boolean;
+  } | null>(null);
+
+  const resolvedEnglishLocale: EnglishLocale = useMemo(
+    () => resolveEnglishLocale(settings.englishAccent),
+    [settings.englishAccent]
+  );
+
+  const accentDropdownOptions: DropdownOption<EnglishAccent>[] = useMemo(
+    () =>
+      ENGLISH_ACCENT_OPTIONS.map((opt) => ({
+        value: opt.value,
+        label: opt.value === 'auto' ? `Auto (${resolvedEnglishLocale})` : `${opt.label} (${opt.badge})`,
+        badge: opt.badge,
+        description: opt.description,
+      })),
+    [resolvedEnglishLocale]
+  );
+
+  // Latest ref so async STT/Chunker callbacks never use stale closures
+  const stateRef = useRef({
+    tone,
+    activeSpeaker,
+    settings,
+    glossary,
+    resolvedEnglishLocale,
+    appMode,
+    scenario,
+    activeGroupSpeaker,
+    groupFeedPaused,
+    groupAudioEnabled,
+    autoTranslateCaller,
+    currentUser,
+    isMasterAdmin,
+  });
+  stateRef.current = {
+    tone,
+    activeSpeaker,
+    settings,
+    glossary,
+    resolvedEnglishLocale,
+    appMode,
+    scenario,
+    activeGroupSpeaker,
+    groupFeedPaused,
+    groupAudioEnabled,
+    autoTranslateCaller,
+    currentUser,
+    isMasterAdmin,
+  };
+
+  const callerPauseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const audioPipelineRef = useRef<AudioPipelineService | null>(null);
+  const chunkerRef = useRef<ChunkerService | null>(null);
+  const groupChunkerRef = useRef<ChunkerService | null>(null);
+  const committedBufferRef = useRef('');
+  const interimTextRef = useRef('');
+  const bufferSpeakerRef = useRef<SpeakerSide | null>(null);
+  const detectedGenderRef = useRef<VoiceGender>('unknown');
+
+  const appendCommittedSegment = useCallback((segment: string) => {
+    const cleaned = segment.replace(/\s+/g, ' ').trim();
+    if (!cleaned) return;
+    const prev = committedBufferRef.current;
+    if (prev && (prev === cleaned || prev.endsWith(` ${cleaned}`))) {
+      return;
+    }
+    const next = prev ? `${prev} ${cleaned}` : cleaned;
+    committedBufferRef.current = next;
+    setCommittedBuffer(next);
+  }, []);
+
+  const commitPendingInterim = useCallback(() => {
+    const pending = interimTextRef.current.trim();
+    if (pending) {
+      interimTextRef.current = '';
+      setInterimText('');
+      appendCommittedSegment(pending);
+    }
+  }, [appendCommittedSegment]);
+
+  const clearSpeechBuffer = useCallback(() => {
+    if (callerPauseTimerRef.current) {
+      clearTimeout(callerPauseTimerRef.current);
+      callerPauseTimerRef.current = null;
+    }
+    committedBufferRef.current = '';
+    interimTextRef.current = '';
+    bufferSpeakerRef.current = null;
+    detectedGenderRef.current = 'unknown';
+    setCommittedBuffer('');
+    setInterimText('');
+    setBufferSpeaker(null);
+    setDetectedGender('unknown');
+    setDetectedMedianHz(null);
+    chunkerRef.current?.reset(false);
+    groupChunkerRef.current?.reset(false);
+  }, []);
+
+  // Sync theme & reduced motion on <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    if (settings.theme === 'light') {
+      root.classList.add('light');
+      root.classList.remove('dark');
+    } else {
+      root.classList.add('dark');
+      root.classList.remove('light');
+    }
+    if (settings.reducedMotion) {
+      root.classList.add('reduce-motion');
+    } else {
+      root.classList.remove('reduce-motion');
+    }
+  }, [settings.theme, settings.reducedMotion]);
+
+  // Listen for #admin hash & browser Back/Forward navigation
+  useEffect(() => {
+    const syncRoute = () => {
+      setIsAdminRoute(checkIsAdminRoute());
+      setCurrentUser(authService.getCurrentUser());
+      setIsMasterAdmin(authService.getAdminSession()?.username === MASTER_ADMIN_USERNAME);
+    };
+    window.addEventListener('hashchange', syncRoute);
+    window.addEventListener('popstate', syncRoute);
+    return () => {
+      window.removeEventListener('hashchange', syncRoute);
+      window.removeEventListener('popstate', syncRoute);
+    };
+  }, []);
+
+  // Refresh admin role whenever Settings modal opens
+  useEffect(() => {
+    if (settingsOpen) {
+      setIsMasterAdmin(authService.getAdminSession()?.username === MASTER_ADMIN_USERNAME);
+    }
+  }, [settingsOpen]);
+
+  // Network listeners + SW update notification + Escape key modal closing
+  useEffect(() => {
+    const onOnline = () => setOnline(true);
+    const onOffline = () => setOnline(false);
+    const onSwUpdate = () => setSwUpdateAvailable(true);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSettingsOpen(false);
+        setOpenSheet('none');
+      }
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('vozbridge-sw-updated', onSwUpdate);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('vozbridge-sw-updated', onSwUpdate);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
+
+  const persistHistory = useCallback((nextTurns: TranscriptTurn[]) => {
+    const trimmed = nextTurns.slice(0, 50);
+    const session: SavedSession = {
+      id: SIMPLE_SESSION_ID,
+      title: 'VBridge EN ↔ ES-MX History',
+      corridor: 'mexico',
+      createdAt: trimmed[trimmed.length - 1]?.timestamp ?? Date.now(),
+      updatedAt: Date.now(),
+      pinned: true,
+      turns: [...trimmed].reverse(),
+    };
+    storageService.upsertSession(session);
+  }, []);
+
+  const speakText = useCallback(
+    (
+      text: string,
+      locale: LocaleCode,
+      interrupt = false,
+      detectedOverride?: VoiceGender,
+      rateOverride?: number
+    ) => {
+      const cur = stateRef.current;
+      const targetLocale = locale === 'es-MX' ? 'es-MX' : cur.resolvedEnglishLocale;
+      const effectiveGender = resolveEffectiveGender(
+        cur.settings.voiceGenderPreference,
+        detectedOverride ?? detectedGenderRef.current
+      );
+      const selection = ttsService.enqueue({
+        text,
+        locale: targetLocale,
+        rate: rateOverride ?? cur.settings.ttsRate,
+        preferredVoiceName: cur.settings.preferredVoices[targetLocale],
+        desiredGender: effectiveGender,
+        interrupt,
+      });
+      setAudioUnlocked(true);
+      return selection;
+    },
+    []
+  );
+
+  const executeTranslation = useCallback(
+    async (
+      rawText: string,
+      options: {
+        rollingContext?: ChunkerFlushPayload['rollingContext'];
+        confidence?: number;
+        speakerOverride?: SpeakerSide | null;
+        autoDetect?: boolean;
+        detectedVoiceGender?: VoiceGender;
+        skipAutoSpeak?: boolean;
+      } = {}
+    ) => {
+      const cleaned = rawText.trim();
+      if (!cleaned) return;
+
+      const cur = stateRef.current;
+      const chosenSpeaker = options.speakerOverride ?? cur.activeSpeaker;
+      const autoDetect = options.autoDetect ?? chosenSpeaker === null;
+
+      const sourceLocale: LocaleCode =
+        chosenSpeaker === 'local' ? 'es-MX' : cur.resolvedEnglishLocale;
+      const targetLocale: LocaleCode =
+        chosenSpeaker === 'local' ? cur.resolvedEnglishLocale : 'es-MX';
+
+      // Market Mode enforces Direct & Short register automatically
+      const effectiveTone: MexicoTone =
+        cur.appMode === 'face_to_face' && cur.scenario === 'market' ? 'direct' : cur.tone;
+
+      setIsTranslating(true);
+      setStatus('translating');
+
+      try {
+        const rollingContext =
+          options.rollingContext ?? chunkerRef.current?.getRollingContext() ?? [];
+
+        const result = await translationService.translate(
+          {
+            text: cleaned,
+            corridor: 'mexico',
+            sourceLocale,
+            targetLocale,
+            rollingContext,
+            glossaryTerms: cur.glossary,
+            mexicoTone: effectiveTone,
+            familyDialect: 'hindi',
+            familyRole: 'grandma',
+            autoDetectDirection: autoDetect,
+            englishAccent: cur.settings.englishAccent,
+            resolvedEnglishLocale: cur.resolvedEnglishLocale,
+          },
+          {
+            apiKey: cur.isMasterAdmin ? cur.settings.geminiApiKey : '',
+            model: cur.settings.geminiModel,
+          }
+        );
+
+        const spokenGenderInput = options.detectedVoiceGender ?? detectedGenderRef.current;
+        const effectiveGender = resolveEffectiveGender(
+          cur.settings.voiceGenderPreference,
+          spokenGenderInput
+        );
+        const voiceSelection = ttsService.selectVoice(
+          result.resolvedTargetLocale,
+          cur.settings.preferredVoices[result.resolvedTargetLocale],
+          effectiveGender
+        );
+
+        const turn: TranscriptTurn = {
+          id: `turn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          timestamp: Date.now(),
+          corridor: 'mexico',
+          speaker: result.speaker,
+          sourceLocale: result.detectedSourceLocale,
+          targetLocale: result.resolvedTargetLocale,
+          sourceText: cleaned,
+          translatedText: result.translatedText,
+          adapter: result.adapter,
+          latencyMs: result.latencyMs,
+          tone: effectiveTone,
+          culturalNote: result.culturalNote,
+          confidence: options.confidence,
+          detectedVoiceGender: spokenGenderInput,
+          spokenVoiceGender: voiceSelection.matchedGender,
+          spokenVoiceName: voiceSelection.voice?.name,
+          spokenRate: cur.settings.ttsRate,
+          groupSpeaker:
+            cur.appMode === 'face_to_face' && cur.scenario === 'group'
+              ? cur.activeGroupSpeaker
+              : undefined,
+        };
+
+        chunkerRef.current?.recordContextTurn({
+          speaker: turn.speaker,
+          source: turn.sourceText,
+          translated: turn.translatedText,
+        });
+        groupChunkerRef.current?.recordContextTurn({
+          speaker: turn.speaker,
+          source: turn.sourceText,
+          translated: turn.translatedText,
+        });
+
+        setLastLatencyMs(result.latencyMs);
+        setLastAdapter(result.adapter);
+
+        setTurns((prev) => {
+          const next = [turn, ...prev].slice(0, 50);
+          persistHistory(next);
+          return next;
+        });
+
+        if (cur.appMode === 'face_to_face' && cur.scenario === 'group') {
+          setGroupTurns((prev) => [turn, ...prev].slice(0, 50));
+        }
+
+        if (cur.currentUser) {
+          authService.recordTranslationActivity(cur.currentUser.id);
+        }
+
+        setRetryPayload(null);
+        setNotice((prev) =>
+          prev &&
+          (prev.kind === 'api_error' ||
+            prev.kind === 'missing_key' ||
+            prev.kind === 'api_fallback' ||
+            prev.kind === 'offline')
+            ? null
+            : prev
+        );
+
+        const shouldSpeak =
+          cur.appMode === 'face_to_face' && cur.scenario === 'group'
+            ? cur.groupAudioEnabled && !options.skipAutoSpeak
+            : cur.settings.autoSpeak && !options.skipAutoSpeak;
+
+        if (shouldSpeak) {
+          speakText(
+            result.translatedText,
+            result.resolvedTargetLocale,
+            false,
+            spokenGenderInput,
+            cur.settings.ttsRate
+          );
+        } else {
+          setStatus(audioPipelineRef.current?.isRunning() ? 'listening' : 'idle');
+        }
+      } catch (err) {
+        setRetryPayload({
+          text: cleaned,
+          speakerOverride: options.speakerOverride,
+          autoDetect: options.autoDetect,
+          detectedVoiceGender: options.detectedVoiceGender,
+          skipAutoSpeak: options.skipAutoSpeak,
+        });
+        if (err instanceof TranslationError) {
+          if (err.code === 'missing_key') {
+            setNotice({
+              kind: 'missing_key',
+              title: 'Gemini API key needed',
+              message: err.message || MISSING_KEY_MESSAGE,
+            });
+          } else if (err.code === 'offline') {
+            setNotice({
+              kind: 'offline',
+              title: 'You are offline',
+              message: err.message,
+              hint: 'Reconnect to translate, or tap a Quick Phrase.',
+            });
+          } else {
+            setNotice({
+              kind: 'api_error',
+              title: 'Gemini API error',
+              message: err.message,
+            });
+          }
+        } else {
+          setNotice({
+            kind: 'api_error',
+            title: 'Translation error',
+            message: err instanceof Error ? err.message : 'Translation failed.',
+          });
+        }
+        setStatus(audioPipelineRef.current?.isRunning() ? 'listening' : 'idle');
+      } finally {
+        setIsTranslating(false);
+      }
+    },
+    [persistHistory, speakText]
+  );
+
+  // Initialize Chunkers (1:1 optional pause + Group 1.2s/15-word streaming), AudioPipeline, & Echo Guard
+  useEffect(() => {
+    const chunker = new ChunkerService({
+      pauseMs: 900,
+      maxWords: 14,
+      maxContextTurns: 3,
+      onInterimChange: (buf) => {
+        if (stateRef.current.settings.autoTranslateOnPause) {
+          interimTextRef.current = buf;
+          setInterimText(buf);
+        }
+      },
+      onFlush: (payload) => {
+        if (!stateRef.current.settings.autoTranslateOnPause) return;
+        void executeTranslation(payload.text, {
+          rollingContext: payload.rollingContext,
+          confidence: payload.confidence,
+          autoDetect: stateRef.current.activeSpeaker === null,
+        });
+      },
+    });
+    chunkerRef.current = chunker;
+
+    const groupChunker = new ChunkerService({
+      pauseMs: 1200,
+      maxWords: 15,
+      maxContextTurns: 3,
+      onInterimChange: (buf) => {
+        if (stateRef.current.appMode === 'face_to_face' && stateRef.current.scenario === 'group') {
+          interimTextRef.current = buf;
+          setInterimText(buf);
+        }
+      },
+      onFlush: (payload) => {
+        if (
+          stateRef.current.appMode !== 'face_to_face' ||
+          stateRef.current.scenario !== 'group' ||
+          stateRef.current.groupFeedPaused
+        ) {
+          return;
+        }
+        void executeTranslation(payload.text, {
+          rollingContext: payload.rollingContext,
+          confidence: payload.confidence,
+          autoDetect: stateRef.current.activeSpeaker === null,
+        });
+      },
+    });
+    groupChunkerRef.current = groupChunker;
+
+    const pipeline = new AudioPipelineService({
+      onSpeechChunk: (text, isFinal, confidence) => {
+        const cur = stateRef.current;
+
+        // Phone Call Mode: continuous incoming es-MX caller buffer + optional 1.5s pause auto-translate
+        if (cur.appMode === 'phone_call' && cur.activeSpeaker === 'local') {
+          if (isFinal) {
+            interimTextRef.current = '';
+            setInterimText('');
+            appendCommittedSegment(text);
+          } else {
+            interimTextRef.current = text;
+            setInterimText(text);
+          }
+
+          if (callerPauseTimerRef.current) {
+            clearTimeout(callerPauseTimerRef.current);
+            callerPauseTimerRef.current = null;
+          }
+
+          if (cur.autoTranslateCaller) {
+            callerPauseTimerRef.current = setTimeout(() => {
+              callerPauseTimerRef.current = null;
+              const combined = `${committedBufferRef.current} ${interimTextRef.current}`
+                .replace(/\s+/g, ' ')
+                .trim();
+              if (!combined) return;
+              committedBufferRef.current = '';
+              interimTextRef.current = '';
+              setCommittedBuffer('');
+              setInterimText('');
+              void executeTranslation(combined, {
+                speakerOverride: 'local',
+                autoDetect: false,
+                detectedVoiceGender: detectedGenderRef.current,
+                skipAutoSpeak: true,
+              });
+            }, 1500);
+          }
+          return;
+        }
+
+        // Group Mode: continuous streaming chunks auto-translate on >=1.2s pause or ~15 words
+        if (cur.appMode === 'face_to_face' && cur.scenario === 'group') {
+          if (!cur.groupFeedPaused && text) {
+            groupChunker.ingest(text, isFinal, confidence);
+          }
+          return;
+        }
+
+        if (cur.settings.autoTranslateOnPause) {
+          if (text) chunker.ingest(text, isFinal, confidence);
+          return;
+        }
+
+        // DEFAULT (1:1 & Market): Listen First → Translate When Asked
+        if (isFinal) {
+          interimTextRef.current = '';
+          setInterimText('');
+          appendCommittedSegment(text);
+        } else {
+          interimTextRef.current = text;
+          setInterimText(text);
+        }
+      },
+      onBeforeRestart: () => {
+        if (
+          stateRef.current.scenario !== 'group' &&
+          !stateRef.current.settings.autoTranslateOnPause
+        ) {
+          commitPendingInterim();
+        }
+      },
+      onVoiceGenderChange: (gender, medianHz) => {
+        detectedGenderRef.current = gender;
+        setDetectedGender(gender);
+        setDetectedMedianHz(medianHz);
+      },
+      onStatusChange: (nextStatus) => {
+        setStatus(nextStatus);
+        if (nextStatus === 'paused' || nextStatus === 'error' || nextStatus === 'idle') {
+          setActiveSpeaker((prev) => (nextStatus === 'idle' ? null : prev));
+        }
+      },
+      onNotice: (nextNotice) => {
+        commitPendingInterim();
+        setNotice(nextNotice);
+        setActiveSpeaker(null);
+      },
+    });
+    audioPipelineRef.current = pipeline;
+
+    const unsubscribeTts = ttsService.subscribe({
+      onVoicesUpdated: (list) => setVoices(list),
+      onSpeakStart: () => {
+        if (audioPipelineRef.current?.isRunning()) {
+          audioPipelineRef.current.notifyTtsStart();
+        } else {
+          setStatus('speaking');
+        }
+      },
+      onQueueIdle: () => {
+        if (audioPipelineRef.current?.isRunning()) {
+          audioPipelineRef.current.notifyTtsEnd();
+        } else {
+          setStatus('idle');
+        }
+      },
+    });
+
+    return () => {
+      unsubscribeTts();
+      pipeline.destroy();
+      chunker.reset(true);
+      groupChunker.reset(true);
+      ttsService.stop();
+    };
+  }, [executeTranslation, appendCommittedSegment, commitPendingInterim]);
+
+  // Keep pipeline settings in sync (Market Mode automatically boosts noise confidence gate)
+  useEffect(() => {
+    const effectiveConfidence =
+      appMode === 'face_to_face' && scenario === 'market'
+        ? Math.max(settings.minConfidence, 0.62)
+        : settings.minConfidence;
+    audioPipelineRef.current?.configure({
+      minConfidence: effectiveConfidence,
+      echoGuardEnabled: settings.echoGuardEnabled,
+    });
+  }, [settings.minConfidence, settings.echoGuardEnabled, appMode, scenario]);
+
+  // Sync STT locale immediately whenever accent changes during active English listening
+  useEffect(() => {
+    if (activeSpeaker === 'en') {
+      audioPipelineRef.current?.setLocale(resolvedEnglishLocale);
+    }
+  }, [resolvedEnglishLocale, activeSpeaker]);
+
+  const updateSettings = (patch: Partial<AppSettings>) => {
+    setSettings((prev) => {
+      const next: AppSettings = {
+        ...prev,
+        ...patch,
+        preferredVoices: patch.preferredVoices
+          ? { ...prev.preferredVoices, ...patch.preferredVoices }
+          : prev.preferredVoices,
+      };
+      storageService.saveSettings(next);
+      return next;
+    });
+  };
+
+  const resetActiveCapture = () => {
+    if (callerPauseTimerRef.current) {
+      clearTimeout(callerPauseTimerRef.current);
+      callerPauseTimerRef.current = null;
+    }
+    audioPipelineRef.current?.stop();
+    ttsService.stop();
+    clearSpeechBuffer();
+    setActiveSpeaker(null);
+    setNotice(null);
+    setStatus('idle');
+  };
+
+  const handleTogglePhoneMode = () => {
+    resetActiveCapture();
+    setAppMode((prev) => (prev === 'phone_call' ? 'face_to_face' : 'phone_call'));
+  };
+
+  const handleSelectScenario = (nextScenario: ScenarioMode) => {
+    if (appMode === 'face_to_face' && scenario === nextScenario) return;
+    resetActiveCapture();
+    setAppMode('face_to_face');
+    setScenario(nextScenario);
+  };
+
+  const handleToggleCallerMic = () => {
+    const isCallerActive = activeSpeaker === 'local' && status === 'listening';
+    if (isCallerActive) {
+      if (callerPauseTimerRef.current) {
+        clearTimeout(callerPauseTimerRef.current);
+        callerPauseTimerRef.current = null;
+      }
+      commitPendingInterim();
+      audioPipelineRef.current?.stop();
+      setActiveSpeaker(null);
+      return;
+    }
+    setNotice(null);
+    ttsService.unlockAudio(false);
+    setAudioUnlocked(true);
+    ttsService.stop();
+    audioPipelineRef.current?.stop();
+    bufferSpeakerRef.current = 'local';
+    setBufferSpeaker('local');
+    setActiveSpeaker('local');
+    const started = audioPipelineRef.current?.start('es-MX');
+    if (!started) setActiveSpeaker(null);
+  };
+
+  const handleToggleEnglishReplyMic = () => {
+    const isEnActive = activeSpeaker === 'en' && status === 'listening';
+    if (isEnActive) {
+      const combined = `${committedBufferRef.current} ${interimTextRef.current}`
+        .replace(/\s+/g, ' ')
+        .trim();
+      const capturedGender = detectedGenderRef.current;
+      audioPipelineRef.current?.stop();
+      setActiveSpeaker(null);
+      clearSpeechBuffer();
+      if (combined) {
+        void executeTranslation(combined, {
+          speakerOverride: 'en',
+          autoDetect: false,
+          detectedVoiceGender: capturedGender,
+        });
+      }
+      return;
+    }
+    if (callerPauseTimerRef.current) {
+      clearTimeout(callerPauseTimerRef.current);
+      callerPauseTimerRef.current = null;
+    }
+    setNotice(null);
+    ttsService.unlockAudio(false);
+    setAudioUnlocked(true);
+    ttsService.stop();
+    audioPipelineRef.current?.stop();
+    committedBufferRef.current = '';
+    interimTextRef.current = '';
+    setCommittedBuffer('');
+    setInterimText('');
+    bufferSpeakerRef.current = 'en';
+    setBufferSpeaker('en');
+    setActiveSpeaker('en');
+    const started = audioPipelineRef.current?.start(resolvedEnglishLocale);
+    if (!started) setActiveSpeaker(null);
+  };
+
+  const handleTranslateCallerNow = async () => {
+    if (callerPauseTimerRef.current) {
+      clearTimeout(callerPauseTimerRef.current);
+      callerPauseTimerRef.current = null;
+    }
+    const combined = `${committedBufferRef.current} ${interimTextRef.current}`
+      .replace(/\s+/g, ' ')
+      .trim();
+    const capturedGender = detectedGenderRef.current;
+    if (!combined || isTranslating) return;
+    committedBufferRef.current = '';
+    interimTextRef.current = '';
+    setCommittedBuffer('');
+    setInterimText('');
+    await executeTranslation(combined, {
+      speakerOverride: 'local',
+      autoDetect: false,
+      detectedVoiceGender: capturedGender,
+      skipAutoSpeak: true,
+    });
+  };
+
+  const handleSpeakSpanishPhoneReply = (text: string) => {
+    ttsService.unlockAudio(false);
+    setAudioUnlocked(true);
+    speakText(text, 'es-MX', true, undefined, settings.ttsRate);
+  };
+
+  const handleUploadAudio = async (file: File) => {
+    setAudioError(null);
+    setAudioResult(null);
+    setAudioBusy(true);
+    try {
+      const result = await translationService.translateAudioClip(file, {
+        apiKey: isMasterAdmin ? settings.geminiApiKey : '',
+        model: settings.geminiModel,
+        englishLocale: resolvedEnglishLocale,
+        tone,
+      });
+      setAudioResult(result);
+    } catch (err) {
+      if (err instanceof TranslationError) {
+        setAudioError({ kind: err.code, message: err.message });
+      } else {
+        setAudioError({
+          kind: 'api_error',
+          message: err instanceof Error ? err.message : 'Failed to analyze audio file.',
+        });
+      }
+    } finally {
+      setAudioBusy(false);
+    }
+  };
+
+  const handleSpeakButton = (speaker: SpeakerSide) => {
+    const isSameActive =
+      activeSpeaker === speaker &&
+      (status === 'listening' || status === 'translating' || status === 'echo_guard');
+
+    if (isSameActive) {
+      if (scenario === 'group') {
+        groupChunkerRef.current?.forceFlush('manual');
+        audioPipelineRef.current?.stop();
+        setActiveSpeaker(null);
+      } else if (settings.autoTranslateOnPause) {
+        chunkerRef.current?.forceFlush('manual');
+        audioPipelineRef.current?.stop();
+        setActiveSpeaker(null);
+      } else {
+        commitPendingInterim();
+        audioPipelineRef.current?.stop();
+        setActiveSpeaker(null);
+      }
+      return;
+    }
+
+    setNotice(null);
+    ttsService.unlockAudio(false);
+    setAudioUnlocked(true);
+    ttsService.stop();
+    audioPipelineRef.current?.stop();
+    chunkerRef.current?.reset(false);
+    groupChunkerRef.current?.reset(false);
+
+    if (bufferSpeakerRef.current !== speaker) {
+      committedBufferRef.current = '';
+      interimTextRef.current = '';
+      setCommittedBuffer('');
+      setInterimText('');
+      bufferSpeakerRef.current = speaker;
+      setBufferSpeaker(speaker);
+    }
+    setActiveSpeaker(speaker);
+
+    const locale: LocaleCode = speaker === 'en' ? resolvedEnglishLocale : 'es-MX';
+    const started = audioPipelineRef.current?.start(locale);
+    if (!started) {
+      setActiveSpeaker(null);
+    }
+  };
+
+  const handleTranslateBufferNow = async () => {
+    const combined = `${committedBufferRef.current} ${interimTextRef.current}`
+      .replace(/\s+/g, ' ')
+      .trim();
+    const targetSpeaker = bufferSpeakerRef.current ?? activeSpeaker;
+    const capturedGender = detectedGenderRef.current;
+
+    audioPipelineRef.current?.stop();
+    setActiveSpeaker(null);
+
+    if (!combined || isTranslating) return;
+
+    clearSpeechBuffer();
+    ttsService.unlockAudio(false);
+    setAudioUnlocked(true);
+
+    await executeTranslation(combined, {
+      speakerOverride: targetSpeaker,
+      autoDetect: targetSpeaker === null,
+      detectedVoiceGender: capturedGender,
+    });
+  };
+
+  const handleCancelBuffer = () => {
+    audioPipelineRef.current?.stop();
+    ttsService.stop();
+    setActiveSpeaker(null);
+    clearSpeechBuffer();
+    setStatus('idle');
+  };
+
+  const handleStopAudio = () => {
+    ttsService.stop();
+    if (audioPipelineRef.current?.isRunning()) {
+      audioPipelineRef.current.notifyTtsEnd();
+    }
+  };
+
+  const handleTypedSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = typedInput.trim();
+    if (!cleaned || isTranslating) return;
+    ttsService.unlockAudio(false);
+    setAudioUnlocked(true);
+    setNotice((prev) => (prev?.kind === 'api_fallback' ? null : prev));
+    await executeTranslation(cleaned, { speakerOverride: null, autoDetect: true });
+    setTypedInput('');
+  };
+
+  const handleCopy = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);
+    } catch {
+      // Clipboard blocked on non-HTTPS context
+    }
+  };
+
+  const handleClearHistory = () => {
+    setTurns([]);
+    setGroupTurns([]);
+    storageService.deleteSession(SIMPLE_SESSION_ID);
+    chunkerRef.current?.reset(true);
+    groupChunkerRef.current?.reset(true);
+  };
+
+  const handleTestKey = async () => {
+    setTestingKey(true);
+    setKeyTestMsg(null);
+    try {
+      const res = await translationService.testApiKey(
+        settings.geminiApiKey,
+        settings.geminiModel
+      );
+      setKeyTestMsg({ ok: res.ok, text: res.message });
+    } finally {
+      setTestingKey(false);
+    }
+  };
+
+  const handleTapPhrase = async (en: string) => {
+    ttsService.unlockAudio(false);
+    setAudioUnlocked(true);
+    await executeTranslation(en, { speakerOverride: 'en', autoDetect: false });
+    setOpenSheet('none');
+  };
+
+  const handleTapMarketPill = (pill: MarketQuickPill) => {
+    ttsService.unlockAudio(false);
+    setAudioUnlocked(true);
+    const selection = speakText(pill.es, 'es-MX', true, undefined, settings.ttsRate);
+    const turn: TranscriptTurn = {
+      id: `mkt-${Date.now()}`,
+      timestamp: Date.now(),
+      corridor: 'mexico',
+      speaker: 'en',
+      sourceLocale: resolvedEnglishLocale,
+      targetLocale: 'es-MX',
+      sourceText: pill.en,
+      translatedText: pill.es,
+      adapter: 'phrasebook',
+      latencyMs: 1,
+      tone: 'direct',
+      spokenVoiceGender: selection.matchedGender,
+      spokenVoiceName: selection.voice?.name,
+      spokenRate: settings.ttsRate,
+    };
+    setLastAdapter('phrasebook');
+    setLastLatencyMs(1);
+    setTurns((prev) => {
+      const next = [turn, ...prev].slice(0, 50);
+      persistHistory(next);
+      return next;
+    });
+  };
+
+  const handleOpenAdmin = () => {
+    window.location.hash = '#admin';
+    setIsAdminRoute(true);
+  };
+
+  const handleExitAdmin = () => {
+    if (window.location.search.includes('portal=admin')) {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+    if (window.location.hash) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+    setIsAdminRoute(false);
+    setCurrentUser(authService.getCurrentUser());
+    setIsMasterAdmin(authService.getAdminSession()?.username === MASTER_ADMIN_USERNAME);
+  };
+
+  const handleAuthenticated = (user: AuthUser) => {
+    setCurrentUser(user);
+    if (user.preferredAccent && user.preferredAccent !== settings.englishAccent) {
+      updateSettings({ englishAccent: user.preferredAccent });
+    }
+  };
+
+  const handleUserLogout = () => {
+    resetActiveCapture();
+    setSettingsOpen(false);
+    setOpenSheet('none');
+    authService.logoutUser();
+    setCurrentUser(null);
+  };
+
+  const latestTurn = turns[0] ?? null;
+  const isListeningEn =
+    activeSpeaker === 'en' && (status === 'listening' || status === 'echo_guard');
+  const isListeningEs =
+    activeSpeaker === 'local' && (status === 'listening' || status === 'echo_guard');
+  const isListeningAny = isListeningEn || isListeningEs;
+  const fullBufferedText = `${committedBuffer} ${interimText}`.replace(/\s+/g, ' ').trim();
+  const bufferedWordCount = fullBufferedText ? fullBufferedText.split(/\s+/).length : 0;
+  const showBufferOverlay =
+    appMode === 'face_to_face' &&
+    scenario !== 'group' &&
+    !settings.autoTranslateOnPause &&
+    (isListeningAny || fullBufferedText.length > 0);
+  const bufferLangLabel =
+    (bufferSpeaker ?? activeSpeaker) === 'local'
+      ? 'es-MX'
+      : resolvedEnglishLocale;
+
+  const filteredPhrases = useMemo(
+    () =>
+      MEXICO_PHRASEBOOK.filter(
+        (p) => phraseCategory === 'All' || p.category === phraseCategory
+      ),
+    [phraseCategory]
+  );
+
+  const matchingEnglishVoices = useMemo(
+    () => ttsService.getVoicesForLocale(resolvedEnglishLocale),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [resolvedEnglishLocale, voices]
+  );
+
+  const bestEnVoice = useMemo(
+    () =>
+      ttsService.pickBestVoice(
+        resolvedEnglishLocale,
+        settings.preferredVoices[resolvedEnglishLocale]
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [resolvedEnglishLocale, settings.preferredVoices, voices]
+  );
+
+  const bestEsVoice = useMemo(
+    () => ttsService.pickBestVoice('es-MX', settings.preferredVoices['es-MX']),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [settings.preferredVoices, voices]
+  );
+
+  // Route Guards
+  if (isAdminRoute) {
+    return <AdminConsole onExit={handleExitAdmin} />;
+  }
+
+  if (!currentUser) {
+    return (
+      <AuthScreen
+        onAuthenticated={handleAuthenticated}
+        onOpenAdmin={handleOpenAdmin}
+        defaultAccent={settings.englishAccent}
+      />
+    );
+  }
+
+  return (
+    <div
+      className="h-[100dvh] max-h-[100dvh] overflow-hidden vb-canvas flex flex-col px-3 py-2 gap-2 max-w-3xl mx-auto w-full"
+      style={{
+        paddingTop: 'max(0.5rem, env(safe-area-inset-top))',
+        paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))',
+      }}
+    >
+      {/* =================================================================
+          ROW 1: ULTRA-COMPACT HEADER (h-10)
+         ================================================================= */}
+      <header className="h-10 shrink-0 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <img src="/icon.svg" alt="" className="w-7 h-7 rounded-lg shrink-0" />
+          <h1 className="text-base font-extrabold tracking-tight truncate leading-none">
+            VBridge
+          </h1>
+          <span className="text-[10px] font-semibold vb-text-muted truncate hidden sm:inline">
+            Real-Time Voice Bridge
+          </span>
+          <span className="text-[10px] font-bold vb-text-muted uppercase tracking-wider sm:hidden">
+            EN ↔ MX
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleTogglePhoneMode}
+            aria-pressed={appMode === 'phone_call'}
+            aria-label="Toggle Phone Call Mode"
+            title={appMode === 'phone_call' ? 'Exit Phone Call Mode' : 'Phone Call Mode'}
+            className={`h-9 px-2.5 rounded-xl inline-flex items-center gap-1.5 text-xs font-bold border cursor-pointer ${
+              appMode === 'phone_call'
+                ? 'bg-amber-500 text-slate-950 border-amber-400 shadow-sm'
+                : 'vb-card vb-text-secondary hover:border-amber-400/60'
+            }`}
+          >
+            <PhoneCall className="w-4 h-4 shrink-0" />
+            <span className="hidden sm:inline">Phone</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              updateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })
+            }
+            aria-label="Toggle theme"
+            title={settings.theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
+            className="h-9 w-9 inline-flex items-center justify-center rounded-xl vb-card hover:border-teal-500/60 cursor-pointer"
+          >
+            {settings.theme === 'dark' ? (
+              <Sun className="w-4 h-4 text-amber-400" />
+            ) : (
+              <Moon className="w-4 h-4 text-indigo-600" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="Open settings"
+            title="Settings & API Key"
+            className="h-9 w-9 inline-flex items-center justify-center rounded-xl vb-card hover:border-teal-500/60 cursor-pointer"
+          >
+            <Settings className="w-4 h-4 vb-text-secondary" />
+          </button>
+        </div>
+      </header>
+
+      {/* =================================================================
+          ROW 2: SLIM MODE & TONE STRIP (h-8)
+         ================================================================= */}
+      <div className="h-8 shrink-0 flex items-center justify-between gap-1.5 min-w-0">
+        {/* Left: 3-Way Scenario Segmented Pill (1:1 | Group | Market) */}
+        <div
+          role="tablist"
+          aria-label="Scenario mode"
+          className="inline-flex items-center p-0.5 rounded-lg vb-subtle shrink-0 h-8"
+        >
+          {(
+            [
+              { id: 'one_to_one', label: '1:1' },
+              { id: 'group', label: 'Group' },
+              { id: 'market', label: 'Market' },
+            ] as const
+          ).map((item) => {
+            const active = appMode === 'face_to_face' && scenario === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => handleSelectScenario(item.id)}
+                className={`h-7 px-2 sm:px-2.5 rounded-md text-[11px] font-bold cursor-pointer ${
+                  active
+                    ? item.id === 'market'
+                      ? 'bg-amber-500 text-slate-950 shadow-sm'
+                      : item.id === 'group'
+                        ? 'bg-indigo-500 text-white shadow-sm'
+                        : 'bg-teal-500 text-slate-950 shadow-sm'
+                    : 'vb-text-secondary hover:text-teal-300'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Right: Compact Tú | Usted + Mini Accent Dropdown */}
+        <div className="flex items-center gap-1.5 min-w-0">
+          <div
+            role="group"
+            aria-label="Spanish register"
+            className="inline-flex items-center p-0.5 rounded-lg vb-subtle shrink-0 h-8"
+          >
+            <button
+              type="button"
+              onClick={() => setTone('casual')}
+              aria-pressed={tone === 'casual'}
+              className={`h-7 px-2 rounded-md text-[11px] font-bold cursor-pointer ${
+                tone === 'casual'
+                  ? 'bg-amber-500 text-slate-950'
+                  : 'vb-text-secondary hover:text-amber-300'
+              }`}
+            >
+              Tú
+            </button>
+            <button
+              type="button"
+              onClick={() => setTone('formal')}
+              aria-pressed={tone === 'formal'}
+              className={`h-7 px-2 rounded-md text-[11px] font-bold cursor-pointer ${
+                tone === 'formal'
+                  ? 'bg-amber-500 text-slate-950'
+                  : 'vb-text-secondary hover:text-amber-300'
+              }`}
+            >
+              Usted
+            </button>
+          </div>
+
+          <CustomDropdown<EnglishAccent>
+            value={settings.englishAccent}
+            options={accentDropdownOptions}
+            onChange={(accent) => updateSettings({ englishAccent: accent })}
+            mini
+            className="w-[106px] sm:w-[155px] shrink-0"
+            placeholder="Accent"
+          />
+        </div>
+      </div>
+
+      {/* Compact Dismissible Notice Strip (stays compact so zero outer scroll) */}
+      {notice && (
+        <div
+          role="alert"
+          className={`shrink-0 rounded-xl border px-3 py-2 flex items-center justify-between gap-2 text-xs ${
+            notice.kind === 'embedded_preview' ||
+            notice.kind === 'offline' ||
+            notice.kind === 'missing_key'
+              ? 'border-amber-500/45 bg-amber-500/12 text-amber-200'
+              : 'border-rose-500/45 bg-rose-500/12 text-rose-200'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate font-semibold">{notice.message}</span>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            {retryPayload && (notice.kind === 'offline' || notice.kind === 'api_error') && (
+              <button
+                type="button"
+                onClick={() => {
+                  const payload = retryPayload;
+                  setRetryPayload(null);
+                  setNotice(null);
+                  void executeTranslation(payload.text, payload);
+                }}
+                className="h-7 px-2 rounded-lg bg-teal-500 text-slate-950 font-extrabold text-[11px] cursor-pointer"
+              >
+                Retry
+              </button>
+            )}
+            {(notice.kind === 'missing_key' || notice.kind === 'api_error') && (
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                className="h-7 px-2 rounded-lg vb-card font-bold text-[11px] cursor-pointer"
+              >
+                Settings
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              aria-label="Dismiss notice"
+              className="h-7 w-7 inline-flex items-center justify-center rounded-lg hover:bg-black/20 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================
+          ROW 3: FLEXIBLE SCENARIO STAGE (flex-1 min-h-0 flex flex-col)
+         ================================================================= */}
+      <main className="flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
+        {appMode === 'phone_call' ? (
+          <div className="flex-1 min-h-0 overflow-y-auto pr-0.5">
+            <PhoneCallView
+              tone={tone}
+              englishLocale={resolvedEnglishLocale}
+              status={status}
+              activeSpeaker={activeSpeaker}
+              committedBuffer={committedBuffer}
+              interimText={interimText}
+              detectedGender={detectedGender}
+              detectedMedianHz={detectedMedianHz}
+              autoTranslateCaller={autoTranslateCaller}
+              onToggleAutoTranslateCaller={() => setAutoTranslateCaller((v) => !v)}
+              callerTurns={turns}
+              isTranslating={isTranslating}
+              hasApiKey={isMasterAdmin && settings.geminiApiKey.trim().length > 0}
+              audioResult={audioResult}
+              audioBusy={audioBusy}
+              audioError={audioError}
+              onDismissAudioError={() => setAudioError(null)}
+              onToggleCallerMic={handleToggleCallerMic}
+              onToggleEnglishReplyMic={handleToggleEnglishReplyMic}
+              onTranslateCallerNow={() => void handleTranslateCallerNow()}
+              onClearCallerBuffer={clearSpeechBuffer}
+              onSpeakSpanishReply={handleSpeakSpanishPhoneReply}
+              onSpeakEnglishText={(text) =>
+                speakText(text, resolvedEnglishLocale, true, detectedGender, settings.ttsRate)
+              }
+              onStopAudio={handleStopAudio}
+              onUploadAudio={(file) => void handleUploadAudio(file)}
+              onOpenSettings={() => setSettingsOpen(true)}
+            />
+          </div>
+        ) : scenario === 'group' ? (
+          <GroupModeStage
+            turns={groupTurns}
+            activeGroupSpeaker={activeGroupSpeaker}
+            onSelectGroupSpeaker={setActiveGroupSpeaker}
+            feedPaused={groupFeedPaused}
+            onToggleFeedPaused={() => setGroupFeedPaused((p) => !p)}
+            groupAudioEnabled={groupAudioEnabled}
+            onToggleGroupAudio={() => setGroupAudioEnabled((a) => !a)}
+            onClearFeed={() => setGroupTurns([])}
+            interimText={interimText}
+            status={status}
+            onReplayTurn={(t) =>
+              speakText(t.translatedText, t.targetLocale, true, t.detectedVoiceGender, settings.ttsRate)
+            }
+          />
+        ) : scenario === 'market' ? (
+          <MarketModeStage
+            latestTurn={latestTurn}
+            status={status}
+            cardFlipped={cardFlipped}
+            copiedId={copiedId}
+            onToggleFlip={() => setCardFlipped((f) => !f)}
+            onReplay={() =>
+              latestTurn &&
+              speakText(
+                latestTurn.translatedText,
+                latestTurn.targetLocale,
+                true,
+                latestTurn.detectedVoiceGender,
+                settings.ttsRate
+              )
+            }
+            onCopy={() => latestTurn && void handleCopy(latestTurn.id, latestTurn.translatedText)}
+            onTapMarketPill={handleTapMarketPill}
+          />
+        ) : showBufferOverlay ? (
+          /* 1:1 MODE — ACTIVE LISTEN-FIRST BUFFER STAGE */
+          <section
+            aria-label="Live transcript buffer"
+            className={`flex-1 min-h-0 vb-card rounded-xl border-2 p-3 flex flex-col justify-between gap-2 overflow-hidden ${
+              (bufferSpeaker ?? activeSpeaker) === 'local'
+                ? 'border-amber-400/60 vb-local-surface'
+                : 'border-teal-400/60 vb-en-surface'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 shrink-0 flex-nowrap overflow-hidden">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/50 px-2 py-0.5 text-[10px] font-bold uppercase shrink-0">
+                  {isListeningAny && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  )}
+                  {isListeningAny ? 'Listening' : 'Buffered'}
+                </span>
+                <span className="text-[11px] font-semibold vb-text-secondary truncate tabular-nums">
+                  {bufferLangLabel}
+                  {bufferedWordCount > 0 ? ` • ${bufferedWordCount}w` : ''}
+                  {detectedGender !== 'unknown'
+                    ? ` • ${detectedGender === 'male' ? 'M' : 'F'}${detectedMedianHz ? ` ${detectedMedianHz}Hz` : ''}`
+                    : ''}
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.autoTranslateOnPause}
+                onClick={() =>
+                  updateSettings({ autoTranslateOnPause: !settings.autoTranslateOnPause })
+                }
+                className="text-[10px] font-semibold vb-text-muted hover:text-teal-300 shrink-0 cursor-pointer"
+              >
+                Auto-Pause: {settings.autoTranslateOnPause ? 'ON' : 'OFF'}
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto rounded-lg vb-card p-2.5 text-sm sm:text-base font-medium leading-relaxed break-words">
+              {fullBufferedText ? (
+                <>
+                  <span>{committedBuffer}</span>
+                  {interimText && (
+                    <span className={committedBuffer ? 'ml-1.5 italic opacity-70' : 'italic opacity-70'}>
+                      {interimText}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span className="vb-text-muted italic text-xs">
+                  Speak naturally — pauses never cut you off. Tap{' '}
+                  <strong>Translate &amp; Speak Now</strong> when ready.
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-3 gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={!fullBufferedText || isTranslating}
+                onClick={() => void handleTranslateBufferNow()}
+                className="col-span-2 h-10 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 shadow cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5 shrink-0" />
+                {isTranslating ? 'Translating...' : 'Translate & Speak Now'}
+              </button>
+              <button
+                type="button"
+                onClick={handleCancelBuffer}
+                className="h-10 rounded-xl vb-card hover:bg-rose-500/15 hover:text-rose-300 font-bold text-xs inline-flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5 shrink-0" />
+                Cancel
+              </button>
+            </div>
+          </section>
+        ) : (
+          /* 1:1 MODE — FLEXIBLE HERO OUTPUT CARD */
+          <section
+            aria-label="Translation output card"
+            className={`flex-1 min-h-0 vb-card rounded-xl border-2 p-3 flex flex-col justify-between gap-2 overflow-hidden transition-transform ${
+              status === 'translating' ? 'vb-shimmer' : ''
+            } ${
+              latestTurn
+                ? latestTurn.speaker === 'en'
+                  ? 'vb-local-surface'
+                  : 'vb-en-surface'
+                : ''
+            } ${cardFlipped ? 'rotate-180' : ''}`}
+          >
+            {/* Single compact status row (text-[10px], flex-nowrap overflow-hidden) */}
+            <div className="flex items-center justify-between gap-1.5 shrink-0 flex-nowrap overflow-hidden">
+              <div className="flex items-center gap-1.5 min-w-0 flex-nowrap overflow-hidden">
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider shrink-0 tabular-nums ${
+                    status === 'listening'
+                      ? 'bg-teal-500/20 text-teal-300 border-teal-400/50'
+                      : status === 'translating'
+                        ? 'bg-indigo-500/20 text-indigo-300 border-indigo-400/50'
+                        : status === 'speaking' || status === 'echo_guard'
+                          ? 'bg-amber-500/20 text-amber-300 border-amber-400/50'
+                          : 'vb-subtle vb-text-secondary border-transparent'
+                  }`}
+                >
+                  {status === 'listening' && <Mic className="w-2.5 h-2.5 animate-pulse" />}
+                  {status === 'translating' && <Loader2 className="w-2.5 h-2.5 animate-spin" />}
+                  {status === 'speaking' && (
+                    <span className="vb-eq respect-motion" aria-hidden="true">
+                      <span />
+                      <span />
+                      <span />
+                    </span>
+                  )}
+                  {status === 'echo_guard' && <ShieldCheck className="w-2.5 h-2.5" />}
+                  {status === 'idle' && <Activity className="w-2.5 h-2.5" />}
+                  <span className="truncate">
+                    {status === 'listening'
+                      ? 'Listening'
+                      : status === 'translating'
+                        ? 'Translating'
+                        : status === 'speaking'
+                          ? 'Speaking'
+                          : status === 'echo_guard'
+                            ? 'Echo Guard'
+                            : latestTurn
+                              ? `${latestTurn.sourceLocale} → ${latestTurn.targetLocale}`
+                              : `${resolvedEnglishLocale} ↔ es-MX`}
+                  </span>
+                </span>
+
+                {latestTurn && (
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold shrink-0 tabular-nums ${
+                      latestTurn.adapter === 'gemini'
+                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50'
+                        : latestTurn.adapter === 'free_api'
+                          ? 'bg-indigo-500/20 text-indigo-300 border-indigo-400/50'
+                          : 'bg-slate-700/60 text-slate-200 border-slate-600/80'
+                    }`}
+                  >
+                    {latestTurn.adapter === 'gemini'
+                      ? 'Live Gemini AI'
+                      : latestTurn.adapter === 'free_api'
+                        ? 'Free API'
+                        : 'Phrasebook'}
+                    {lastAdapter === latestTurn.adapter && lastLatencyMs !== null
+                      ? ` • ${lastLatencyMs}ms`
+                      : ''}
+                  </span>
+                )}
+
+                {latestTurn && (
+                  <span
+                    data-testid="live-voice-badge"
+                    className="hidden xs:inline-flex items-center gap-1 rounded-full vb-subtle px-2 py-0.5 text-[10px] font-semibold vb-text-secondary truncate tabular-nums"
+                  >
+                    {(() => {
+                      const eff =
+                        latestTurn.spokenVoiceGender && latestTurn.spokenVoiceGender !== 'unknown'
+                          ? latestTurn.spokenVoiceGender
+                          : resolveEffectiveGender(
+                              settings.voiceGenderPreference,
+                              latestTurn.detectedVoiceGender ?? 'unknown'
+                            );
+                      const gLabel = eff === 'male' ? 'M' : eff === 'female' ? 'F' : 'Auto';
+                      const r = latestTurn.spokenRate ?? settings.ttsRate;
+                      return `${gLabel} • ${r === 1 ? '1.0' : r.toFixed(2).replace(/0$/, '')}×`;
+                    })()}
+                  </span>
+                )}
+              </div>
+
+              {status === 'speaking' && (
+                <button
+                  type="button"
+                  onClick={handleStopAudio}
+                  className="h-6 px-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                >
+                  <Square className="w-2.5 h-2.5 fill-current" />
+                  Stop
+                </button>
+              )}
+            </div>
+
+            {/* Centered Translated Text + Compact Original */}
+            <div className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-1 overflow-y-auto">
+              {settings.autoTranslateOnPause && interimText ? (
+                <p className="text-xl font-bold leading-snug break-words opacity-90">
+                  {interimText}
+                </p>
+              ) : latestTurn ? (
+                <>
+                  <p className="text-2xl sm:text-3xl font-bold leading-tight break-words">
+                    {latestTurn.translatedText}
+                  </p>
+                  <p className="text-xs vb-text-secondary mt-1.5 line-clamp-2 break-words">
+                    {latestTurn.sourceText}
+                  </p>
+                </>
+              ) : (
+                <div className="space-y-1">
+                  <p className="text-2xl font-bold leading-tight">Ready to translate</p>
+                  <p className="text-xs vb-text-muted">
+                    Tap <strong>Speak English</strong> ({getEnglishAccentLabel(resolvedEnglishLocale)}) or{' '}
+                    <strong>Hablar Español</strong> below.
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* Compact Card Action Buttons (h-8/h-9 text-xs) */}
+            <div className="grid grid-cols-3 gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={!latestTurn}
+                onClick={() =>
+                  latestTurn &&
+                  speakText(
+                    latestTurn.translatedText,
+                    latestTurn.targetLocale,
+                    true,
+                    latestTurn.detectedVoiceGender,
+                    settings.ttsRate
+                  )
+                }
+                className="h-9 rounded-lg vb-card hover:border-teal-400 disabled:opacity-40 font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Volume2 className="w-3.5 h-3.5 text-teal-400" />
+                Replay
+              </button>
+
+              <button
+                type="button"
+                disabled={!latestTurn}
+                onClick={() =>
+                  latestTurn && void handleCopy(latestTurn.id, latestTurn.translatedText)
+                }
+                className="h-9 rounded-lg vb-card hover:border-teal-400 disabled:opacity-40 font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                {latestTurn && copiedId === latestTurn.id ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5 vb-text-secondary" />
+                    Copy
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCardFlipped((f) => !f)}
+                aria-pressed={cardFlipped}
+                className={`h-9 rounded-lg font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer border ${
+                  cardFlipped
+                    ? 'bg-amber-500 text-slate-950 border-amber-400'
+                    : 'vb-card hover:border-amber-400 border-transparent'
+                }`}
+              >
+                <RotateCw className="w-3.5 h-3.5" />
+                {cardFlipped ? 'Unflip' : 'Flip 180°'}
+              </button>
+            </div>
+          </section>
+        )}
+      </main>
+
+      {/* =================================================================
+          ROW 4: SLIM VOICE & SPEED MICRO-ROW (h-7 single horizontal line)
+         ================================================================= */}
+      {appMode === 'face_to_face' && (
+        <div className="h-7 shrink-0 flex items-center justify-between gap-2">
+          <div
+            className="inline-flex items-center gap-1"
+            role="group"
+            aria-label="Voice gender preference"
+          >
+            {(
+              [
+                { value: 'auto', label: 'Auto' },
+                { value: 'male', label: 'M' },
+                { value: 'female', label: 'F' },
+              ] as Array<{ value: VoiceGenderPreference; label: string }>
+            ).map((opt) => {
+              const active = settings.voiceGenderPreference === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => updateSettings({ voiceGenderPreference: opt.value })}
+                  className={`h-7 px-2.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                    active
+                      ? 'bg-teal-500 text-slate-950 border-teal-400'
+                      : 'vb-card vb-text-secondary border-transparent hover:border-slate-500'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            className="inline-flex items-center gap-1 tabular-nums"
+            role="group"
+            aria-label="Playback speed"
+          >
+            {(
+              [
+                { rate: 0.85, label: '0.85×' },
+                { rate: 1.0, label: '1.0×' },
+                { rate: 1.15, label: '1.15×' },
+              ] as const
+            ).map((opt) => {
+              const active = Math.abs(settings.ttsRate - opt.rate) < 0.03;
+              return (
+                <button
+                  key={opt.rate}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => updateSettings({ ttsRate: opt.rate })}
+                  className={`h-7 px-2 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                    active
+                      ? 'bg-amber-500 text-slate-950 border-amber-400'
+                      : 'vb-card vb-text-secondary border-transparent hover:border-slate-500'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================
+          ROW 5: SHARP PRIMARY MIC BUTTONS (h-12 / 48px side-by-side)
+         ================================================================= */}
+      {appMode === 'face_to_face' && (
+        <div className="h-12 shrink-0 grid grid-cols-2 gap-2">
+          <div className="relative h-12">
+            {isListeningEn && (
+              <span
+                aria-hidden="true"
+                className="vb-mic-pulse respect-motion pointer-events-none absolute inset-0 rounded-xl border-2 border-teal-400"
+              />
+            )}
+            <button
+              type="button"
+              onClick={() => handleSpeakButton('en')}
+              className={`relative w-full h-12 rounded-xl px-3 flex items-center justify-center gap-2 text-xs sm:text-sm font-extrabold shadow-md cursor-pointer ${
+                isListeningEn
+                  ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                  : 'bg-teal-500 hover:bg-teal-400 text-slate-950'
+              }`}
+            >
+              {isListeningEn ? (
+                <MicOff className="w-4 h-4 shrink-0" />
+              ) : (
+                <Mic className="w-4 h-4 shrink-0" />
+              )}
+              <span className="truncate">{isListeningEn ? 'Stop EN' : 'Speak English'}</span>
+            </button>
+          </div>
+
+          <div className="relative h-12">
+            {isListeningEs && (
+              <span
+                aria-hidden="true"
+                className="vb-mic-pulse respect-motion pointer-events-none absolute inset-0 rounded-xl border-2 border-amber-400"
+              />
+            )}
+            <button
+              type="button"
+              onClick={() => handleSpeakButton('local')}
+              className={`relative w-full h-12 rounded-xl px-3 flex items-center justify-center gap-2 text-xs sm:text-sm font-extrabold shadow-md cursor-pointer ${
+                isListeningEs
+                  ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                  : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+              }`}
+            >
+              {isListeningEs ? (
+                <MicOff className="w-4 h-4 shrink-0" />
+              ) : (
+                <Mic className="w-4 h-4 shrink-0" />
+              )}
+              <span className="truncate">{isListeningEs ? 'Detener ES' : 'Hablar Español'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================
+          ROW 6: COMPACT BOTTOM DOCK (h-10: Type + Go + Phrases + History)
+         ================================================================= */}
+      {appMode === 'face_to_face' && (
+        <form
+          onSubmit={(e) => void handleTypedSubmit(e)}
+          className="h-10 shrink-0 flex items-center gap-1.5"
+        >
+          <input
+            type="text"
+            value={typedInput}
+            onChange={(e) => setTypedInput(e.target.value)}
+            placeholder="Type or paste..."
+            aria-label="Type or paste text to translate"
+            className="flex-1 min-w-0 h-10 rounded-xl vb-card px-3 text-xs sm:text-sm placeholder:text-slate-400 focus:border-teal-500 outline-none"
+          />
+          <button
+            type="submit"
+            disabled={!typedInput.trim() || isTranslating}
+            aria-label="Translate text"
+            className="h-10 w-10 rounded-xl bg-teal-500 hover:bg-teal-400 disabled:opacity-45 text-slate-950 inline-flex items-center justify-center shrink-0 cursor-pointer"
+          >
+            {isTranslating ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Send className="w-4 h-4" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setOpenSheet((s) => (s === 'phrases' ? 'none' : 'phrases'))}
+            aria-label="Quick Phrases"
+            title="Quick Phrases"
+            className={`h-10 w-10 rounded-xl inline-flex items-center justify-center border shrink-0 cursor-pointer ${
+              openSheet === 'phrases'
+                ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                : 'vb-card vb-text-secondary hover:border-amber-400/60'
+            }`}
+          >
+            <BookOpen className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setOpenSheet((s) => (s === 'history' ? 'none' : 'history'))}
+            aria-label={`History (${turns.length})`}
+            title={`History (${turns.length})`}
+            className={`relative h-10 w-10 rounded-xl inline-flex items-center justify-center border shrink-0 cursor-pointer ${
+              openSheet === 'history'
+                ? 'bg-teal-500/20 border-teal-400 text-teal-300'
+                : 'vb-card vb-text-secondary hover:border-teal-400/60'
+            }`}
+          >
+            <History className="w-4 h-4" />
+            {turns.length > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-teal-500 text-slate-950 text-[9px] font-extrabold inline-flex items-center justify-center tabular-nums">
+                {turns.length > 99 ? '99' : turns.length}
+              </span>
+            )}
+          </button>
+        </form>
+      )}
+
+      {/* =================================================================
+          MICRO FOOTER (1 compact line, never pushes viewport)
+         ================================================================= */}
+      <footer className="shrink-0 flex items-center justify-center gap-1.5 text-[9.5px] sm:text-[10px] vb-text-muted leading-none py-0.5">
+        <span className="truncate text-center">
+          AI translation • Not for medical/legal use •{' '}
+          <strong className="text-teal-400">SUM &amp; SAN LAB</strong>
+        </span>
+        <button
+          type="button"
+          onClick={handleOpenAdmin}
+          className="shrink-0 hover:text-teal-400 cursor-pointer"
+          aria-label="Open admin console"
+        >
+          Admin
+        </button>
+      </footer>
+
+      {/* FLOATING NON-BLOCKING PWA UPDATE PILL (positioned clear of bottom dock) */}
+      {swUpdateAvailable && (
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="fixed top-12 right-3 z-40 h-7 px-2.5 rounded-full bg-teal-500 hover:bg-teal-400 text-slate-950 text-[10px] font-extrabold shadow-xl cursor-pointer inline-flex items-center gap-1"
+        >
+          <RotateCw className="w-3 h-3" />
+          Update • Refresh
+        </button>
+      )}
+
+      {/* =================================================================
+          SLIDE-UP BOTTOM SHEET: QUICK PHRASES
+         ================================================================= */}
+      {openSheet === 'phrases' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Quick phrases sheet"
+          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setOpenSheet('none');
+          }}
+        >
+          <div className="vb-card w-full sm:max-w-lg max-h-[80dvh] rounded-t-3xl sm:rounded-3xl p-4 flex flex-col gap-3 shadow-2xl border border-slate-600/60">
+            <div className="flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 font-extrabold text-sm">
+                <BookOpen className="w-4 h-4 text-amber-400" />
+                Quick Phrases (es-MX)
+              </div>
+              <button
+                type="button"
+                onClick={() => setOpenSheet('none')}
+                aria-label="Close phrases"
+                className="h-9 w-9 rounded-xl vb-subtle inline-flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5 shrink-0">
+              {MEXICO_CATEGORIES.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setPhraseCategory(cat)}
+                  className={`h-8 px-2.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                    phraseCategory === cat
+                      ? 'bg-amber-500 text-slate-950 border-amber-400'
+                      : 'vb-subtle vb-text-secondary border-transparent'
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2 pr-0.5">
+              {filteredPhrases.map((phrase) => {
+                const esText =
+                  tone === 'formal' && phrase.localAlt ? phrase.localAlt : phrase.local;
+                return (
+                  <button
+                    key={phrase.id}
+                    type="button"
+                    onClick={() => void handleTapPhrase(phrase.en)}
+                    className="vb-subtle hover:border-amber-400/60 rounded-xl p-3 text-left space-y-1 cursor-pointer"
+                  >
+                    <div className="text-sm font-bold leading-snug break-words">{esText}</div>
+                    <div className="text-xs vb-text-muted break-words">{phrase.en}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================
+          SLIDE-UP BOTTOM SHEET: HISTORY
+         ================================================================= */}
+      {openSheet === 'history' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Translation history sheet"
+          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setOpenSheet('none');
+          }}
+        >
+          <div className="vb-card w-full sm:max-w-lg max-h-[80dvh] rounded-t-3xl sm:rounded-3xl p-4 flex flex-col gap-3 shadow-2xl border border-slate-600/60">
+            <div className="flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 font-extrabold text-sm">
+                <History className="w-4 h-4 text-teal-400" />
+                History ({turns.length})
+              </div>
+              <div className="flex items-center gap-1.5">
+                {turns.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleClearHistory}
+                    className="h-9 px-2.5 rounded-xl vb-subtle hover:text-rose-300 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Clear
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setOpenSheet('none')}
+                  aria-label="Close history"
+                  className="h-9 w-9 rounded-xl vb-subtle inline-flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5">
+              {turns.length === 0 ? (
+                <p className="text-sm vb-text-muted py-6 text-center">
+                  Your recent translations will appear here automatically.
+                </p>
+              ) : (
+                turns.map((turn) => (
+                  <article
+                    key={turn.id}
+                    className={`vb-subtle rounded-xl p-3 border-l-4 space-y-1 ${
+                      turn.speaker === 'en' ? 'border-l-teal-400' : 'border-l-amber-400'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[10px] vb-text-muted tabular-nums">
+                      <span
+                        className={`font-bold ${
+                          turn.speaker === 'en' ? 'text-teal-400' : 'text-amber-400'
+                        }`}
+                      >
+                        {turn.sourceLocale} → {turn.targetLocale}
+                      </span>
+                      <span>
+                        {new Date(turn.timestamp).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                    </div>
+                    <p className="text-sm font-bold break-words">{turn.translatedText}</p>
+                    <p className="text-xs vb-text-secondary break-words">{turn.sourceText}</p>
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => speakText(turn.translatedText, turn.targetLocale, true)}
+                        className="h-8 inline-flex items-center gap-1 rounded-lg vb-card px-2.5 text-xs font-semibold cursor-pointer"
+                      >
+                        <Volume2 className="w-3.5 h-3.5 text-teal-400" />
+                        Replay
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopy(turn.id, turn.translatedText)}
+                        className="h-8 inline-flex items-center gap-1 rounded-lg vb-card px-2.5 text-xs font-semibold cursor-pointer"
+                      >
+                        {copiedId === turn.id ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-emerald-400" />
+                            Copied
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5 vb-text-muted" />
+                            Copy
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </article>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================
+          COMPACT SETTINGS MODAL (BYOK Gemini Key, Voice, Diagnostics, Security)
+         ================================================================= */}
+      {settingsOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="VBridge settings"
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSettingsOpen(false);
+          }}
+        >
+          <div className="vb-card w-full sm:max-w-lg max-h-[90dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl p-5 space-y-5 shadow-2xl border border-slate-600/80">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Settings className="w-5 h-5 text-teal-400" />
+                <h2 className="text-lg font-extrabold">Settings</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(false)}
+                aria-label="Close settings"
+                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl vb-subtle hover:border-teal-400 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* AI Engine Status (Users/Guests) vs. Admin AI Override (Master Admin only) */}
+            {isMasterAdmin ? (
+              <div className="space-y-3 rounded-2xl border border-indigo-500/35 bg-indigo-500/5 p-3.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <label
+                    htmlFor="modal-gemini-key"
+                    className="text-xs font-bold uppercase tracking-wider text-indigo-300 inline-flex items-center gap-1.5"
+                  >
+                    <KeyRound className="w-3.5 h-3.5 text-indigo-400" />
+                    Admin AI Override ({MASTER_ADMIN_USERNAME})
+                  </label>
+                  <span className="text-[11px] font-semibold vb-text-muted">
+                    {settings.geminiApiKey.trim()
+                      ? 'Local override active'
+                      : 'Using server key (/api/translate)'}
+                  </span>
+                </div>
+                <div className="flex gap-2">
+                  <div className="relative flex-1">
+                    <input
+                      id="modal-gemini-key"
+                      type={showKey ? 'text' : 'password'}
+                      value={settings.geminiApiKey}
+                      onChange={(e) => {
+                        setKeyTestMsg(null);
+                        updateSettings({ geminiApiKey: e.target.value });
+                      }}
+                      placeholder="AIza... (optional admin override)"
+                      autoComplete="off"
+                      className="w-full min-h-[46px] rounded-xl vb-subtle pl-3.5 pr-11 text-xs font-mono outline-none focus:border-teal-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowKey((s) => !s)}
+                      aria-label={showKey ? 'Hide key' : 'Show key'}
+                      className="absolute right-1 top-1/2 -translate-y-1/2 min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg vb-text-muted cursor-pointer"
+                    >
+                      {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!settings.geminiApiKey.trim() || testingKey}
+                    onClick={() => void handleTestKey()}
+                    className="min-h-[46px] px-4 rounded-xl bg-teal-500 hover:bg-teal-400 disabled:opacity-45 text-slate-950 font-extrabold text-xs cursor-pointer shrink-0"
+                  >
+                    {testingKey ? 'Testing...' : 'Test'}
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  {keyTestMsg ? (
+                    <p
+                      className={`text-xs font-semibold ${
+                        keyTestMsg.ok ? 'text-emerald-400' : 'text-rose-400'
+                      }`}
+                    >
+                      {keyTestMsg.text}
+                    </p>
+                  ) : (
+                    <span className="text-[11px] vb-text-muted">
+                      Leave empty to route via Vercel server key.
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={!settings.geminiApiKey.trim()}
+                    onClick={() => {
+                      updateSettings({ geminiApiKey: '' });
+                      setShowKey(false);
+                      setKeyTestMsg({
+                        ok: true,
+                        text: 'Local override cleared. Using server key (/api/translate).',
+                      });
+                    }}
+                    className="min-h-[34px] px-2.5 rounded-lg vb-subtle hover:border-rose-400/70 disabled:opacity-40 text-[11px] font-bold text-rose-400 inline-flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Clear Local Override
+                  </button>
+                </div>
+
+                <CustomDropdown
+                  label="Gemini Model"
+                  value={settings.geminiModel}
+                  options={MODEL_OPTIONS}
+                  onChange={(model) => updateSettings({ geminiModel: model })}
+                />
+              </div>
+            ) : (
+              <div
+                data-testid="server-ai-status-pill"
+                className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 px-3.5 py-2.5 flex items-center gap-2 text-xs font-semibold text-emerald-400"
+              >
+                <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" aria-hidden="true" />
+                <span>Live AI Translation Active (Managed by Server)</span>
+              </div>
+            )}
+
+            {/* Speech Speed & Toggles */}
+            <div className="space-y-3">
+              <div className="vb-subtle rounded-xl p-3 space-y-1.5">
+                <div className="flex justify-between text-xs font-bold tabular-nums">
+                  <span>Voice Speed (TTS)</span>
+                  <span className="text-teal-400">{settings.ttsRate.toFixed(2)}x</span>
+                </div>
+                <input
+                  type="range"
+                  min={0.8}
+                  max={1.3}
+                  step={0.05}
+                  value={settings.ttsRate}
+                  onChange={(e) => updateSettings({ ttsRate: Number(e.target.value) })}
+                  className="w-full accent-teal-500 cursor-pointer"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.autoSpeak}
+                  onClick={() => updateSettings({ autoSpeak: !settings.autoSpeak })}
+                  className="min-h-[48px] vb-subtle rounded-xl px-3 flex items-center justify-between text-xs font-bold cursor-pointer"
+                >
+                  <span>Auto-Speak</span>
+                  <span className={settings.autoSpeak ? 'text-teal-400' : 'vb-text-muted'}>
+                    {settings.autoSpeak ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.echoGuardEnabled}
+                  onClick={() => updateSettings({ echoGuardEnabled: !settings.echoGuardEnabled })}
+                  className="min-h-[48px] vb-subtle rounded-xl px-3 flex items-center justify-between text-xs font-bold cursor-pointer"
+                >
+                  <span>Echo Guard</span>
+                  <span className={settings.echoGuardEnabled ? 'text-teal-400' : 'vb-text-muted'}>
+                    {settings.echoGuardEnabled ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.autoTranslateOnPause}
+                  onClick={() =>
+                    updateSettings({ autoTranslateOnPause: !settings.autoTranslateOnPause })
+                  }
+                  className="col-span-2 min-h-[48px] vb-subtle rounded-xl px-3 flex items-center justify-between text-xs font-bold cursor-pointer"
+                >
+                  <span>Auto-Translate on Pause (off = long speech buffer)</span>
+                  <span
+                    className={settings.autoTranslateOnPause ? 'text-teal-400' : 'vb-text-muted'}
+                  >
+                    {settings.autoTranslateOnPause ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {/* Accent Diagnostics */}
+            <div className="vb-subtle rounded-xl p-3.5 space-y-2 text-xs">
+              <div className="flex items-center justify-between font-bold">
+                <span>Accent Diagnostics</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const ok = ttsService.unlockAudio(true);
+                    setAudioUnlocked(ok);
+                  }}
+                  className="text-amber-400 hover:underline cursor-pointer"
+                >
+                  Test Audio Unlock
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2 vb-text-secondary">
+                <div>
+                  <span className="vb-text-muted block">English STT/TTS</span>
+                  <span className="font-semibold">{resolvedEnglishLocale}</span>
+                </div>
+                <div>
+                  <span className="vb-text-muted block">Status</span>
+                  <span className="font-semibold">
+                    {online ? 'Online' : 'Offline'} • {audioUnlocked ? 'Audio Ready' : 'Tap to Unlock'}
+                  </span>
+                </div>
+                <div className="col-span-2">
+                  <span className="vb-text-muted block">
+                    Matched English Voice ({matchingEnglishVoices.length} available)
+                  </span>
+                  <span className="font-semibold break-words">
+                    {bestEnVoice
+                      ? `${bestEnVoice.name} (${bestEnVoice.lang})`
+                      : 'System fallback voice'}
+                  </span>
+                </div>
+                <div className="col-span-2">
+                  <span className="vb-text-muted block">Matched Spanish Voice (es-MX)</span>
+                  <span className="font-semibold break-words">
+                    {bestEsVoice
+                      ? `${bestEsVoice.name} (${bestEsVoice.lang})`
+                      : 'System fallback voice'}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <AccountSecurityPanel
+              user={currentUser}
+              onUserUpdated={(updated) => setCurrentUser(updated)}
+              onLogout={handleUserLogout}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;

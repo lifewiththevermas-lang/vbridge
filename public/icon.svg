@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <rect width="128" height="128" rx="28" fill="#0F172A"/>
+  <rect x="6" y="6" width="116" height="116" rx="22" stroke="#1E293B" stroke-width="4"/>
+  <!-- Left teal speech/sound wave -->
+  <path d="M26 52C26 37.64 37.64 26 52 26H60C74.36 26 86 37.64 86 52V56C86 70.36 74.36 82 60 82H44L26 96V52Z" fill="#14B8A6" fill-opacity="0.22" stroke="#14B8A6" stroke-width="5" stroke-linejoin="round"/>
+  <!-- Right amber bridge wave -->
+  <path d="M102 74C102 88.36 90.36 100 76 100H68C53.64 100 42 88.36 42 74V70C42 55.64 53.64 44 68 44H84L102 30V74Z" fill="#F59E0B" fill-opacity="0.22" stroke="#F59E0B" stroke-width="5" stroke-linejoin="round"/>
+  <!-- Center voice bars -->
+  <rect x="52" y="54" width="6" height="20" rx="3" fill="#14B8A6"/>
+  <rect x="61" y="46" width="6" height="36" rx="3" fill="#F8FAFC"/>
+  <rect x="70" y="54" width="6" height="20" rx="3" fill="#F59E0B"/>
+</svg>
