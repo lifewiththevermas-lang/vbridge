@@ -155,6 +155,26 @@ function isLikelyEmbeddedOrRestrictedBrowser(): boolean {
  * - Confidence filter to reject faint background chatter
  * - Zero-stale-state locale switching
  */
+function isIOSDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return (
+    /iPad|iPhone|iPod/i.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  );
+}
+
+function cancelSpeechSynthesisSafely(): boolean {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
+  try {
+    const wasActive = Boolean(window.speechSynthesis.speaking || window.speechSynthesis.pending);
+    window.speechSynthesis.cancel();
+    return wasActive;
+  } catch {
+    return false;
+  }
+}
+
 export class AudioPipelineService {
   private recognition: SpeechRecognitionInstanceLike | null = null;
   private locale: LocaleCode = 'en-US';
@@ -165,11 +185,15 @@ export class AudioPipelineService {
   private pausedForEchoGuard = false;
   private isRecognitionRunning = false;
   private hasReceivedAudio = false;
+  private hasStartedBefore = false;
   private launchStartedAt = 0;
+  private lastTtsEndedAt = 0;
   private restartCount = 0;
   private consecutiveErrorCount = 0;
+  private invalidStateRetryCount = 0;
   private lastActivityAt = 0;
 
+  private startDelayTimer: ReturnType<typeof setTimeout> | null = null;
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
   private echoResumeTimer: ReturnType<typeof setTimeout> | null = null;
   private watchdogTimer: ReturnType<typeof setInterval> | null = null;
@@ -209,7 +233,9 @@ export class AudioPipelineService {
     } else if (document.visibilityState === 'visible' && !this.pausedForEchoGuard) {
       this.lastActivityAt = Date.now();
       this.launchRecognition();
-      void this.startPitchDetection();
+      if (!isIOSDevice()) {
+        void this.startPitchDetection();
+      }
     }
   }
 
@@ -327,18 +353,50 @@ export class AudioPipelineService {
       return false;
     }
 
+    // Full cleanup of any previous session/timers/tracks before starting a fresh instance
+    this.clearTimers();
+    this.stopPitchDetection();
+    this.teardownRecognition(true);
+
+    const wasTtsActive = cancelSpeechSynthesisSafely();
+    if (wasTtsActive) {
+      this.lastTtsEndedAt = Date.now();
+    }
+
     this.activeSession = true;
     this.pausedForEchoGuard = false;
     this.hasReceivedAudio = false;
     this.consecutiveErrorCount = 0;
+    this.invalidStateRetryCount = 0;
     this.lastActivityAt = Date.now();
     this.pitchSamples = [];
     this.detectedGender = 'unknown';
     this.detectedMedianHz = null;
     this.callbacks.onVoiceGenderChange?.('unknown', null);
     this.startWatchdog();
-    this.launchRecognition();
-    void this.startPitchDetection();
+
+    const isIOS = isIOSDevice();
+    const recentlyPlayedTts = wasTtsActive || Date.now() - this.lastTtsEndedAt < 400;
+    const needsSessionSwitchDelay = recentlyPlayedTts || (isIOS && this.hasStartedBefore);
+    this.hasStartedBefore = true;
+
+    if (needsSessionSwitchDelay) {
+      // Give iOS Safari ~150ms to switch AVAudioSession cleanly from Playback to Record
+      this.callbacks.onStatusChange('listening');
+      this.startDelayTimer = setTimeout(() => {
+        this.startDelayTimer = null;
+        if (!this.activeSession || this.pausedForEchoGuard) return;
+        this.launchRecognition();
+        if (!isIOS) {
+          void this.startPitchDetection();
+        }
+      }, 150);
+    } else {
+      this.launchRecognition();
+      if (!isIOS) {
+        void this.startPitchDetection();
+      }
+    }
     return true;
   }
 
@@ -355,6 +413,7 @@ export class AudioPipelineService {
    * Half-Duplex Echo Guard: called right when TTS starts speaking.
    */
   notifyTtsStart(): void {
+    this.lastTtsEndedAt = Date.now();
     if (!this.activeSession || !this.echoGuardEnabled) return;
     if (this.echoResumeTimer) {
       clearTimeout(this.echoResumeTimer);
@@ -373,6 +432,7 @@ export class AudioPipelineService {
    * Waits 360ms for speaker room-echo tail to decay, then resumes mic seamlessly.
    */
   notifyTtsEnd(): void {
+    this.lastTtsEndedAt = Date.now();
     if (!this.activeSession || !this.pausedForEchoGuard) return;
     if (this.echoResumeTimer) {
       clearTimeout(this.echoResumeTimer);
@@ -383,7 +443,9 @@ export class AudioPipelineService {
       this.pausedForEchoGuard = false;
       this.lastActivityAt = Date.now();
       this.launchRecognition();
-      void this.startPitchDetection();
+      if (!isIOSDevice()) {
+        void this.startPitchDetection();
+      }
     }, 360);
   }
 
@@ -393,9 +455,12 @@ export class AudioPipelineService {
     const Ctor = this.getConstructor();
     if (!Ctor) return;
 
-    this.teardownRecognition(false);
+    // Cancel any lingering speech synthesis and fully abort/detach any prior instance
+    cancelSpeechSynthesisSafely();
+    this.teardownRecognition(true);
     this.launchStartedAt = Date.now();
 
+    // Always instantiate a brand new SpeechRecognition instance per session
     const rec = new Ctor();
     rec.lang = this.locale;
     rec.continuous = true;
@@ -404,6 +469,7 @@ export class AudioPipelineService {
 
     rec.onstart = () => {
       this.isRecognitionRunning = true;
+      this.invalidStateRetryCount = 0;
       this.lastActivityAt = Date.now();
       if (this.activeSession && !this.pausedForEchoGuard) {
         this.callbacks.onStatusChange('listening');
@@ -576,8 +642,22 @@ export class AudioPipelineService {
     this.recognition = rec;
     try {
       rec.start();
-    } catch {
-      this.scheduleRestart(400, true);
+    } catch (err) {
+      // Safely handle InvalidStateError / rapid-tap race without freezing the UI
+      this.teardownRecognition(true);
+      const isInvalidState =
+        err instanceof DOMException
+          ? err.name === 'InvalidStateError'
+          : err instanceof Error && /InvalidStateError|already started/i.test(err.message);
+      this.invalidStateRetryCount += 1;
+      if (this.invalidStateRetryCount <= 2) {
+        this.scheduleRestart(isInvalidState ? 180 : 350, true);
+      } else {
+        this.activeSession = false;
+        this.clearTimers();
+        this.stopPitchDetection();
+        this.callbacks.onStatusChange('idle');
+      }
     }
   }
 
@@ -636,6 +716,10 @@ export class AudioPipelineService {
   }
 
   private clearTimers(): void {
+    if (this.startDelayTimer) {
+      clearTimeout(this.startDelayTimer);
+      this.startDelayTimer = null;
+    }
     if (this.restartTimer) {
       clearTimeout(this.restartTimer);
       this.restartTimer = null;
@@ -656,6 +740,9 @@ export class AudioPipelineService {
    */
   private async startPitchDetection(): Promise<void> {
     if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
+    // On iOS Safari, concurrent getUserMedia conflicts with webkitSpeechRecognition's
+    // AVAudioSession route on 2nd+ taps. Skip gracefully and keep gender='unknown'.
+    if (isIOSDevice()) return;
     if (!navigator.mediaDevices?.getUserMedia) return;
 
     this.stopPitchDetection();

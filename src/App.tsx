@@ -811,7 +811,9 @@ export function App(): React.ReactElement {
       return;
     }
     setNotice(null);
-    ttsService.unlockAudio(false);
+    if (!ttsService.isUnlocked()) {
+      ttsService.unlockAudio(false);
+    }
     setAudioUnlocked(true);
     ttsService.stop();
     audioPipelineRef.current?.stop();
@@ -846,7 +848,9 @@ export function App(): React.ReactElement {
       callerPauseTimerRef.current = null;
     }
     setNotice(null);
-    ttsService.unlockAudio(false);
+    if (!ttsService.isUnlocked()) {
+      ttsService.unlockAudio(false);
+    }
     setAudioUnlocked(true);
     ttsService.stop();
     audioPipelineRef.current?.stop();
@@ -938,7 +942,9 @@ export function App(): React.ReactElement {
     }
 
     setNotice(null);
-    ttsService.unlockAudio(false);
+    if (!ttsService.isUnlocked()) {
+      ttsService.unlockAudio(false);
+    }
     setAudioUnlocked(true);
     ttsService.stop();
     audioPipelineRef.current?.stop();
@@ -1511,23 +1517,25 @@ export function App(): React.ReactElement {
               )}
             </div>
 
-            <div className="grid grid-cols-3 gap-1.5 shrink-0">
+            <div className="grid grid-cols-3 gap-1.5 shrink-0 w-full max-w-full min-w-0">
               <button
                 type="button"
                 disabled={!fullBufferedText || isTranslating}
                 onClick={() => void handleTranslateBufferNow()}
-                className="col-span-2 h-10 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 shadow cursor-pointer"
+                className="col-span-2 min-w-0 h-10 px-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 shadow cursor-pointer"
               >
                 <Send className="w-3.5 h-3.5 shrink-0" />
-                {isTranslating ? 'Translating...' : 'Translate & Speak Now'}
+                <span className="truncate">
+                  {isTranslating ? 'Translating...' : 'Translate & Speak Now'}
+                </span>
               </button>
               <button
                 type="button"
                 onClick={handleCancelBuffer}
-                className="h-10 rounded-xl vb-card hover:bg-rose-500/15 hover:text-rose-300 font-bold text-xs inline-flex items-center justify-center gap-1 cursor-pointer"
+                className="min-w-0 h-10 px-2.5 rounded-xl vb-card hover:bg-rose-500/15 hover:text-rose-300 font-bold text-xs inline-flex items-center justify-center gap-1 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5 shrink-0" />
-                Cancel
+                <span className="truncate">Cancel</span>
               </button>
             </div>
           </section>
@@ -1729,9 +1737,9 @@ export function App(): React.ReactElement {
           ROW 4: SLIM VOICE & SPEED MICRO-ROW (h-7 single horizontal line)
          ================================================================= */}
       {appMode === 'face_to_face' && (
-        <div className="h-7 shrink-0 flex items-center justify-between gap-2">
+        <div className="h-7 shrink-0 w-full max-w-full min-w-0 overflow-hidden flex items-center justify-between gap-1.5">
           <div
-            className="inline-flex items-center gap-1"
+            className="inline-flex items-center gap-1 min-w-0 shrink"
             role="group"
             aria-label="Voice gender preference"
           >
@@ -1749,7 +1757,7 @@ export function App(): React.ReactElement {
                   type="button"
                   aria-pressed={active}
                   onClick={() => updateSettings({ voiceGenderPreference: opt.value })}
-                  className={`h-7 px-2.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                  className={`h-7 px-2 sm:px-2.5 rounded-lg text-[11px] font-bold border cursor-pointer shrink-0 ${
                     active
                       ? 'bg-teal-500 text-slate-950 border-teal-400'
                       : 'vb-card vb-text-secondary border-transparent hover:border-slate-500'
@@ -1762,7 +1770,7 @@ export function App(): React.ReactElement {
           </div>
 
           <div
-            className="inline-flex items-center gap-1 tabular-nums"
+            className="inline-flex items-center gap-1 tabular-nums min-w-0 shrink"
             role="group"
             aria-label="Playback speed"
           >
@@ -1780,7 +1788,7 @@ export function App(): React.ReactElement {
                   type="button"
                   aria-pressed={active}
                   onClick={() => updateSettings({ ttsRate: opt.rate })}
-                  className={`h-7 px-2 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                  className={`h-7 px-2 rounded-lg text-[11px] font-bold border cursor-pointer shrink-0 ${
                     active
                       ? 'bg-amber-500 text-slate-950 border-amber-400'
                       : 'vb-card vb-text-secondary border-transparent hover:border-slate-500'
@@ -1798,8 +1806,8 @@ export function App(): React.ReactElement {
           ROW 5: SHARP PRIMARY MIC BUTTONS (h-12 / 48px side-by-side)
          ================================================================= */}
       {appMode === 'face_to_face' && (
-        <div className="h-12 shrink-0 grid grid-cols-2 gap-2">
-          <div className="relative h-12">
+        <div className="h-12 shrink-0 w-full max-w-full min-w-0 grid grid-cols-2 gap-2">
+          <div className="relative h-12 min-w-0">
             {isListeningEn && (
               <span
                 aria-hidden="true"
@@ -1809,7 +1817,7 @@ export function App(): React.ReactElement {
             <button
               type="button"
               onClick={() => handleSpeakButton('en')}
-              className={`relative w-full h-12 rounded-xl px-3 flex items-center justify-center gap-2 text-xs sm:text-sm font-extrabold shadow-md cursor-pointer ${
+              className={`relative w-full h-12 rounded-xl px-2.5 sm:px-3 flex items-center justify-center gap-1.5 sm:gap-2 text-xs sm:text-sm font-extrabold shadow-md cursor-pointer ${
                 isListeningEn
                   ? 'bg-rose-600 hover:bg-rose-500 text-white'
                   : 'bg-teal-500 hover:bg-teal-400 text-slate-950'
@@ -1824,7 +1832,7 @@ export function App(): React.ReactElement {
             </button>
           </div>
 
-          <div className="relative h-12">
+          <div className="relative h-12 min-w-0">
             {isListeningEs && (
               <span
                 aria-hidden="true"
@@ -1834,7 +1842,7 @@ export function App(): React.ReactElement {
             <button
               type="button"
               onClick={() => handleSpeakButton('local')}
-              className={`relative w-full h-12 rounded-xl px-3 flex items-center justify-center gap-2 text-xs sm:text-sm font-extrabold shadow-md cursor-pointer ${
+              className={`relative w-full h-12 rounded-xl px-2.5 sm:px-3 flex items-center justify-center gap-1.5 sm:gap-2 text-xs sm:text-sm font-extrabold shadow-md cursor-pointer ${
                 isListeningEs
                   ? 'bg-rose-600 hover:bg-rose-500 text-white'
                   : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
@@ -1857,7 +1865,7 @@ export function App(): React.ReactElement {
       {appMode === 'face_to_face' && (
         <form
           onSubmit={(e) => void handleTypedSubmit(e)}
-          className="h-10 shrink-0 flex items-center gap-1.5"
+          className="h-10 shrink-0 w-full max-w-full min-w-0 flex items-center gap-1.5"
         >
           <input
             type="text"
@@ -1865,7 +1873,7 @@ export function App(): React.ReactElement {
             onChange={(e) => setTypedInput(e.target.value)}
             placeholder="Type or paste..."
             aria-label="Type or paste text to translate"
-            className="flex-1 min-w-0 h-10 rounded-xl vb-card px-3 text-xs sm:text-sm placeholder:text-slate-400 focus:border-teal-500 outline-none"
+            className="flex-1 min-w-0 h-10 rounded-xl vb-card px-2.5 sm:px-3 text-base sm:text-sm placeholder:text-slate-400 focus:border-teal-500 outline-none"
           />
           <button
             type="submit"
@@ -1916,7 +1924,7 @@ export function App(): React.ReactElement {
       {/* =================================================================
           MICRO FOOTER (1 compact line, never pushes viewport)
          ================================================================= */}
-      <footer className="shrink-0 flex items-center justify-center gap-1.5 text-[9.5px] sm:text-[10px] vb-text-muted leading-none py-0.5">
+      <footer className="shrink-0 w-full max-w-full min-w-0 overflow-hidden flex items-center justify-center gap-1.5 text-[9.5px] sm:text-[10px] vb-text-muted leading-none py-0.5">
         <span className="truncate text-center">
           AI translation • Not for medical/legal use •{' '}
           <strong className="text-teal-400">SUM &amp; SAN LAB</strong>
