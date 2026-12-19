@@ -15,10 +15,21 @@ export interface GroupDiarizeResult {
   latencyMs: number;
 }
 
-export interface VoiceEnrollmentSample {
-  base64: string;
-  mimeType: string;
-  recordedAt: number;
+export interface EnrolledSpeaker {
+  speakerId: string;
+  name: string;
+  voiceProfile: string;
+  colorIndex: number;
+  sampleAudioBase64?: string;
+  sampleMimeType?: string;
+  enrolledAt: number;
+}
+
+export interface EnrollSpeakerResponse {
+  speakerId: string;
+  name: string;
+  voiceProfile: string;
+  latencyMs?: number;
 }
 
 function pickSupportedAudioMimeType(): string {
@@ -60,18 +71,83 @@ function blobToBase64(blob: Blob): Promise<string> {
 }
 
 /**
- * Calls POST /api/group-diarize with a rolling audio segment.
+ * Sends a 4–5 second voice sample to POST /api/enroll-speaker so Gemini
+ * automatically extracts the speaker's name and concise vocal profile.
+ */
+export async function enrollSpeakerFromAudio(params: {
+  audioBase64: string;
+  mimeType: string;
+  existingNames: string[];
+}): Promise<{ ok: true; data: EnrollSpeakerResponse } | { ok: false; error: string }> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { ok: false, error: 'You are offline. Reconnect to enroll a speaker voice.' };
+  }
+
+  try {
+    const response = await fetch('/api/enroll-speaker', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        audioBase64: params.audioBase64,
+        mimeType: params.mimeType,
+        existingNames: params.existingNames,
+      }),
+    });
+
+    const contentType = response.headers.get('content-type') ?? '';
+    if (!contentType.includes('application/json')) {
+      return {
+        ok: false,
+        error: 'Voice enrollment requires the live Vercel backend (/api/enroll-speaker).',
+      };
+    }
+
+    const payload = (await response.json()) as {
+      speakerId?: string;
+      name?: string;
+      voiceProfile?: string;
+      latencyMs?: number;
+      error?: string;
+    };
+
+    if (!response.ok || !payload.name) {
+      return {
+        ok: false,
+        error: payload.error || `Enrollment failed (${response.status}).`,
+      };
+    }
+
+    return {
+      ok: true,
+      data: {
+        speakerId:
+          payload.speakerId ||
+          `SPK_${Date.now().toString(36).toUpperCase()}`,
+        name: payload.name.trim(),
+        voiceProfile: (payload.voiceProfile ?? 'Natural voice profile.').trim(),
+        latencyMs: payload.latencyMs,
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Could not reach /api/enroll-speaker.',
+    };
+  }
+}
+
+/**
+ * Calls POST /api/group-diarize with a rolling audio segment + enrolled speakers list.
  * Returns null if the serverless endpoint is unavailable (404/503/HTML/offline),
- * allowing Group Mode to fall back seamlessly to live Web Speech STT + manual speaker pills.
+ * allowing Group Mode to fall back gracefully.
  */
 export async function diarizeGroupSegment(params: {
   audioBase64: string;
   mimeType: string;
   targetLang: EnglishLocale;
-  knownSpeakers?: string[];
+  enrolledSpeakers: EnrolledSpeaker[];
   accent: EnglishLocale;
   tone: MexicoTone;
-  voiceSample?: VoiceEnrollmentSample | null;
 }): Promise<GroupDiarizeResult | null> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return null;
@@ -85,11 +161,15 @@ export async function diarizeGroupSegment(params: {
         audioBase64: params.audioBase64,
         mimeType: params.mimeType,
         targetLang: params.targetLang,
-        knownSpeakers: params.knownSpeakers,
         accent: params.accent,
         tone: params.tone,
-        voiceSampleBase64: params.voiceSample?.base64,
-        voiceSampleMimeType: params.voiceSample?.mimeType,
+        enrolledSpeakers: params.enrolledSpeakers.map((s) => ({
+          speakerId: s.speakerId,
+          name: s.name,
+          voiceProfile: s.voiceProfile,
+          sampleAudioBase64: s.sampleAudioBase64,
+          sampleMimeType: s.sampleMimeType,
+        })),
       }),
     });
 
@@ -127,13 +207,13 @@ export async function diarizeGroupSegment(params: {
 }
 
 /**
- * Captures a short 4-second voice enrollment sample for "+ Tag My Voice" ("Me").
- * Releases all microphone tracks immediately after completion or cancellation.
+ * Records a 4.5-second voice sample via MediaRecorder for "+ Add Speaker" enrollment.
+ * Releases all microphone tracks immediately when finished or on error.
  */
 export async function recordVoiceEnrollmentSample(
-  durationMs = 4000,
+  durationMs = 4500,
   onSecondLeft?: (secondsLeft: number) => void
-): Promise<VoiceEnrollmentSample | null> {
+): Promise<{ base64: string; mimeType: string } | null> {
   if (
     typeof window === 'undefined' ||
     typeof navigator === 'undefined' ||
@@ -170,7 +250,7 @@ export async function recordVoiceEnrollmentSample(
       };
     });
 
-    const totalSec = Math.max(1, Math.round(durationMs / 1000));
+    const totalSec = Math.max(1, Math.ceil(durationMs / 1000));
     let remaining = totalSec;
     onSecondLeft?.(remaining);
     countdownTimer = setInterval(() => {
@@ -191,7 +271,6 @@ export async function recordVoiceEnrollmentSample(
     return {
       base64,
       mimeType: (blob.type || preferredMime || 'audio/webm').split(';')[0],
-      recordedAt: Date.now(),
     };
   } catch {
     return null;

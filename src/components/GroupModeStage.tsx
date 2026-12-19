@@ -2,37 +2,34 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
-  Check,
+  Loader2,
   Mic,
   Pause,
-  Pencil,
   Play,
+  Plus,
   RotateCcw,
   Trash2,
+  UserPlus,
   Users,
   Volume2,
   VolumeX,
   X,
   Zap,
 } from 'lucide-react';
-import {
-  GroupSpeakerId,
-  PipelineStatus,
-  TranscriptTurn,
-} from '../types';
+import { PipelineStatus, TranscriptTurn } from '../types';
+import { EnrolledSpeaker } from '../services/groupAudioService';
 
 interface GroupModeStageProps {
   turns: TranscriptTurn[];
-  activeGroupSpeaker: GroupSpeakerId;
-  onSelectGroupSpeaker: (speaker: GroupSpeakerId) => void;
-  speakerNames: Record<string, string>;
-  onRenameSpeaker: (speakerId: string, newLabel: string) => void;
-  diarizationMode: 'auto' | 'manual_fallback';
+  enrolledSpeakers: EnrolledSpeaker[];
+  activeTalkingSpeakerId: string | null;
   diarizingChunk: boolean;
-  voiceTagged: boolean;
-  voiceTaggingCountdown: number | null;
-  onTagMyVoice: () => void;
-  onClearMyVoice: () => void;
+  enrollingPhase: 'idle' | 'recording' | 'analyzing';
+  enrollingCountdown: number | null;
+  enrollError: string | null;
+  onStartEnrollSample: () => Promise<boolean>;
+  onClearEnrollError: () => void;
+  onRemoveSpeaker: (speakerId: string) => void;
   onJumpToOneToOne: () => void;
   feedPaused: boolean;
   onToggleFeedPaused: () => void;
@@ -46,82 +43,115 @@ interface GroupModeStageProps {
   onReplayTurn: (turn: TranscriptTurn) => void;
 }
 
-interface SpeakerStyle {
-  id: string;
-  activeCls: string;
-  borderCls: string;
+interface ColorTheme {
   pillCls: string;
+  activeRingCls: string;
+  borderCls: string;
+  dotCls: string;
 }
 
-const SPEAKER_STYLES: Record<string, SpeakerStyle> = {
-  S1: {
-    id: 'S1',
-    activeCls: 'bg-teal-500 text-slate-950 border-teal-400 shadow-sm',
-    borderCls: 'border-l-teal-400',
+const SPEAKER_PALETTE: ColorTheme[] = [
+  {
     pillCls: 'bg-teal-500/20 text-teal-300 border-teal-400/50',
+    activeRingCls: 'ring-2 ring-teal-400 bg-teal-500 text-slate-950 border-teal-300',
+    borderCls: 'border-l-teal-400',
+    dotCls: 'bg-teal-400',
   },
-  S2: {
-    id: 'S2',
-    activeCls: 'bg-amber-500 text-slate-950 border-amber-400 shadow-sm',
-    borderCls: 'border-l-amber-400',
+  {
     pillCls: 'bg-amber-500/20 text-amber-300 border-amber-400/50',
+    activeRingCls: 'ring-2 ring-amber-400 bg-amber-500 text-slate-950 border-amber-300',
+    borderCls: 'border-l-amber-400',
+    dotCls: 'bg-amber-400',
   },
-  S3: {
-    id: 'S3',
-    activeCls: 'bg-indigo-500 text-white border-indigo-400 shadow-sm',
-    borderCls: 'border-l-indigo-400',
+  {
     pillCls: 'bg-indigo-500/20 text-indigo-300 border-indigo-400/50',
+    activeRingCls: 'ring-2 ring-indigo-400 bg-indigo-500 text-white border-indigo-300',
+    borderCls: 'border-l-indigo-400',
+    dotCls: 'bg-indigo-400',
   },
-  S4: {
-    id: 'S4',
-    activeCls: 'bg-rose-500 text-white border-rose-400 shadow-sm',
-    borderCls: 'border-l-rose-400',
+  {
     pillCls: 'bg-rose-500/20 text-rose-300 border-rose-400/50',
+    activeRingCls: 'ring-2 ring-rose-400 bg-rose-500 text-white border-rose-300',
+    borderCls: 'border-l-rose-400',
+    dotCls: 'bg-rose-400',
   },
-  Me: {
-    id: 'Me',
-    activeCls: 'bg-slate-200 text-slate-950 border-slate-300 shadow-sm',
-    borderCls: 'border-l-slate-300',
-    pillCls: 'bg-slate-500/25 vb-text-secondary border-slate-400/50',
+  {
+    pillCls: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50',
+    activeRingCls: 'ring-2 ring-emerald-400 bg-emerald-500 text-slate-950 border-emerald-300',
+    borderCls: 'border-l-emerald-400',
+    dotCls: 'bg-emerald-400',
   },
-};
+  {
+    pillCls: 'bg-sky-500/20 text-sky-300 border-sky-400/50',
+    activeRingCls: 'ring-2 ring-sky-400 bg-sky-500 text-slate-950 border-sky-300',
+    borderCls: 'border-l-sky-400',
+    dotCls: 'bg-sky-400',
+  },
+  {
+    pillCls: 'bg-violet-500/20 text-violet-300 border-violet-400/50',
+    activeRingCls: 'ring-2 ring-violet-400 bg-violet-500 text-white border-violet-300',
+    borderCls: 'border-l-violet-400',
+    dotCls: 'bg-violet-400',
+  },
+  {
+    pillCls: 'bg-orange-500/20 text-orange-300 border-orange-400/50',
+    activeRingCls: 'ring-2 ring-orange-400 bg-orange-500 text-slate-950 border-orange-300',
+    borderCls: 'border-l-orange-400',
+    dotCls: 'bg-orange-400',
+  },
+];
 
-const SLATE_FALLBACK_STYLE: SpeakerStyle = {
-  id: 'S5',
-  activeCls: 'bg-slate-600 text-white border-slate-500 shadow-sm',
-  borderCls: 'border-l-slate-400',
+const GUEST_STYLE: ColorTheme = {
   pillCls: 'bg-slate-500/20 vb-text-secondary border-slate-400/40',
+  activeRingCls: 'ring-2 ring-slate-400 bg-slate-600 text-white border-slate-400',
+  borderCls: 'border-l-slate-400',
+  dotCls: 'bg-slate-400',
 };
 
-const MANUAL_SPEAKERS: GroupSpeakerId[] = ['S1', 'S2', 'S3', 'Me'];
+function getColorByIndex(index: number): ColorTheme {
+  return SPEAKER_PALETTE[Math.abs(index) % SPEAKER_PALETTE.length];
+}
 
-function getSpeakerStyle(id?: string): SpeakerStyle {
-  if (!id) return SPEAKER_STYLES.S1;
-  return SPEAKER_STYLES[id] ?? SLATE_FALLBACK_STYLE;
+function resolveTurnTheme(
+  speakerId: string,
+  speakerLabel: string,
+  enrolledSpeakers: EnrolledSpeaker[]
+): ColorTheme {
+  const match = enrolledSpeakers.find(
+    (s) =>
+      s.speakerId === speakerId ||
+      s.name.toLowerCase() === speakerLabel.toLowerCase()
+  );
+  if (match) return getColorByIndex(match.colorIndex);
+
+  // Deterministic color for Guest 1, Guest 2, etc.
+  const guestMatch = /(\d+)/.exec(speakerId || speakerLabel);
+  if (guestMatch) {
+    const idx = Math.max(0, Number(guestMatch[1]) - 1);
+    return getColorByIndex(idx);
+  }
+  return GUEST_STYLE;
 }
 
 /**
- * Group Mode (Auto Multi-Speaker Diarization + Overlap Handling + Tabletop Subtitles):
- * - Captures rolling ~8.5s audio chunks via MediaRecorder -> /api/group-diarize
- * - Separates distinct speakers (S1 Teal, S2 Amber, S3 Indigo, S4 Rose, S5+ Slate, Me)
- * - Highlights crosstalk ("⚡ Overlap") & garbled audio ("Unclear audio — ask to repeat")
- * - 1-tap inline speaker pill rename without interrupting the mic
- * - Optional 4s "+ Tag My Voice" enrollment for "Me"
- * - Graceful fallback to manual S1 | S2 | S3 | Me switcher when offline/local dev
- * - Strictly muted by default with 1-tap Earphones Audio toggle & quick 1:1 Focus jump
+ * Group Mode (Unlimited Voice-Enrolled Speakers + Automatic Speaker Switching):
+ * - "+ Add Speaker" 4–5s voice sample modal (Gemini extracts name + vocal profile automatically)
+ * - Slim horizontal Enrolled Speakers strip highlighting who is currently talking
+ * - Zero manual speaker switching during conversation
+ * - Internally scrollable live subtitle feed with Overlap & Unclear badges
+ * - Muted by default with 1-tap Earphones Audio toggle, Pause/Resume, Clear + Undo, 1:1 Focus
  */
 export const GroupModeStage: React.FC<GroupModeStageProps> = ({
   turns,
-  activeGroupSpeaker,
-  onSelectGroupSpeaker,
-  speakerNames,
-  onRenameSpeaker,
-  diarizationMode,
+  enrolledSpeakers,
+  activeTalkingSpeakerId,
   diarizingChunk,
-  voiceTagged,
-  voiceTaggingCountdown,
-  onTagMyVoice,
-  onClearMyVoice,
+  enrollingPhase,
+  enrollingCountdown,
+  enrollError,
+  onStartEnrollSample,
+  onClearEnrollError,
+  onRemoveSpeaker,
   onJumpToOneToOne,
   feedPaused,
   onToggleFeedPaused,
@@ -135,8 +165,7 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
   onReplayTurn,
 }) => {
   const feedRef = useRef<HTMLDivElement>(null);
-  const [renamingId, setRenamingId] = useState<string | null>(null);
-  const [renameDraft, setRenameDraft] = useState('');
+  const [enrollModalOpen, setEnrollModalOpen] = useState(false);
 
   const isListening = status === 'listening' || status === 'translating';
 
@@ -149,36 +178,81 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
     }
   }, [turns.length, interimText, diarizingChunk, feedPaused]);
 
-  const resolveDisplayLabel = (speakerId: string, fallbackLabel?: string): string => {
-    const custom = speakerNames[speakerId]?.trim();
-    if (custom) return custom;
-    if (fallbackLabel && fallbackLabel.trim()) return fallbackLabel.trim();
-    return speakerId;
+  const handleOpenEnrollModal = () => {
+    onClearEnrollError();
+    setEnrollModalOpen(true);
   };
 
-  const openRename = (speakerId: string, currentLabel?: string) => {
-    setRenamingId(speakerId);
-    setRenameDraft(resolveDisplayLabel(speakerId, currentLabel));
+  const handleCloseEnrollModal = () => {
+    if (enrollingPhase !== 'idle') return;
+    onClearEnrollError();
+    setEnrollModalOpen(false);
   };
 
-  const submitRename = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!renamingId) return;
-    onRenameSpeaker(renamingId, renameDraft.trim());
-    setRenamingId(null);
-    setRenameDraft('');
+  const handleRecordSampleClick = async () => {
+    const ok = await onStartEnrollSample();
+    if (ok) {
+      setEnrollModalOpen(false);
+    }
   };
-
-  const activeStyle = getSpeakerStyle(activeGroupSpeaker);
 
   return (
     <section
       aria-label="Group rolling caption feed"
       className="flex-1 min-h-0 w-full max-w-full vb-card rounded-xl p-2 flex flex-col gap-1.5 overflow-hidden"
     >
-      {/* Clear Mode Cue Strip */}
-      <div className="shrink-0 flex items-center justify-between gap-1.5 px-1 text-[10px] vb-text-muted leading-none min-w-0">
-        <div className="flex items-center gap-1.5 min-w-0">
+      {/* Row A: Slim Horizontal Enrolled Speakers Strip + "+ Add Speaker" */}
+      <div
+        aria-label="Enrolled speakers"
+        className="shrink-0 w-full max-w-full flex items-center gap-1.5 overflow-x-auto pb-0.5"
+      >
+        {enrolledSpeakers.map((sp) => {
+          const theme = getColorByIndex(sp.colorIndex);
+          const isTalking =
+            activeTalkingSpeakerId !== null &&
+            (activeTalkingSpeakerId === sp.speakerId ||
+              activeTalkingSpeakerId.toLowerCase() === sp.name.toLowerCase());
+          return (
+            <span
+              key={sp.speakerId}
+              data-enrolled-speaker={sp.name}
+              className={`shrink-0 h-7 pl-2 pr-1 rounded-full text-[11px] font-bold border inline-flex items-center gap-1 transition-all ${
+                isTalking ? theme.activeRingCls : theme.pillCls
+              }`}
+              title={sp.voiceProfile}
+            >
+              {isTalking && (
+                <span
+                  aria-hidden="true"
+                  className="w-1.5 h-1.5 rounded-full bg-current animate-pulse shrink-0"
+                />
+              )}
+              <span className="max-w-[96px] truncate">{sp.name}</span>
+              <button
+                type="button"
+                onClick={() => onRemoveSpeaker(sp.speakerId)}
+                aria-label={`Remove ${sp.name}`}
+                className="h-4 w-4 rounded-full hover:bg-black/20 inline-flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <X className="w-2.5 h-2.5" />
+              </button>
+            </span>
+          );
+        })}
+
+        <button
+          type="button"
+          onClick={handleOpenEnrollModal}
+          className="shrink-0 h-7 px-2.5 rounded-full bg-teal-500/15 hover:bg-teal-500/25 text-teal-300 border border-teal-400/50 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
+        >
+          <Plus className="w-3 h-3 shrink-0" />
+          <span className="whitespace-nowrap">Add Speaker</span>
+        </button>
+      </div>
+
+      {/* Row B: Compact Mode Status + Earphones / Pause / Clear / 1:1 Focus */}
+      <div className="shrink-0 w-full max-w-full min-w-0 flex items-center justify-between gap-1.5">
+        <div className="flex items-center gap-1.5 min-w-0 text-[10px] vb-text-muted leading-none">
           <span
             aria-hidden="true"
             className={`w-1.5 h-1.5 rounded-full shrink-0 ${
@@ -190,95 +264,15 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
             }`}
           />
           <span className="truncate">
-            {diarizingChunk
-              ? 'Separating speakers & overlap…'
-              : diarizationMode === 'auto'
-                ? 'Auto multi-speaker • Tap pill to rename • Muted default'
-                : 'Live subtitles • Muted by default • Tap S1/S2/S3'}
+            {feedPaused
+              ? 'Feed paused'
+              : diarizingChunk
+                ? 'Matching voices & overlap…'
+                : enrolledSpeakers.length > 0
+                  ? `Auto-ID (${enrolledSpeakers.length} enrolled) • Muted`
+                  : 'Auto voice-ID • Muted default'}
           </span>
         </div>
-        {feedPaused && (
-          <span className="shrink-0 font-bold uppercase text-amber-400">Paused</span>
-        )}
-      </div>
-
-      {/* Control Row 1: Manual/Quick Speaker Pills + Quick 1:1 Focus Jump */}
-      <div className="flex items-center justify-between gap-1.5 shrink-0 w-full max-w-full min-w-0">
-        <div
-          role="group"
-          aria-label="Active group speaker"
-          className="inline-flex items-center gap-1 min-w-0 shrink overflow-x-auto"
-        >
-          {MANUAL_SPEAKERS.map((spId) => {
-            const style = getSpeakerStyle(spId);
-            const active = activeGroupSpeaker === spId;
-            const custom = speakerNames[spId]?.trim();
-            return (
-              <button
-                key={spId}
-                type="button"
-                aria-pressed={active}
-                onClick={() => onSelectGroupSpeaker(spId)}
-                className={`h-7 px-2 rounded-lg text-[11px] font-bold border cursor-pointer shrink-0 max-w-[78px] truncate ${
-                  active
-                    ? style.activeCls
-                    : 'vb-subtle vb-text-secondary border-transparent hover:border-slate-500'
-                }`}
-                title={custom ? `${spId}: ${custom}` : spId}
-              >
-                {custom || spId}
-              </button>
-            );
-          })}
-        </div>
-
-        <button
-          type="button"
-          onClick={onJumpToOneToOne}
-          title="Switch to 1:1 Focus Mode for loud moments"
-          className="h-7 px-2 rounded-lg vb-subtle hover:border-teal-400 text-[10px] font-bold text-teal-400 inline-flex items-center gap-0.5 shrink-0 cursor-pointer"
-        >
-          <span>1:1 Focus</span>
-          <ArrowUpRight className="w-3 h-3 shrink-0" />
-        </button>
-      </div>
-
-      {/* Control Row 2: + Tag My Voice + Earphones Audio + Pause/Resume + Clear */}
-      <div className="flex items-center justify-between gap-1 shrink-0 w-full max-w-full min-w-0">
-        <button
-          type="button"
-          disabled={voiceTaggingCountdown !== null}
-          onClick={voiceTagged ? onClearMyVoice : onTagMyVoice}
-          title={
-            voiceTagged
-              ? 'Voice tagged as Me — tap to clear sample'
-              : 'Record a 4-second sample so your voice is tagged as Me'
-          }
-          className={`h-7 px-2 rounded-lg text-[10px] font-bold inline-flex items-center gap-1 border cursor-pointer min-w-0 truncate ${
-            voiceTaggingCountdown !== null
-              ? 'bg-rose-500/20 text-rose-300 border-rose-400/50 animate-pulse'
-              : voiceTagged
-                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/45'
-                : 'vb-subtle vb-text-secondary border-transparent hover:border-teal-400/60'
-          }`}
-        >
-          {voiceTaggingCountdown !== null ? (
-            <>
-              <Mic className="w-3 h-3 shrink-0" />
-              <span className="truncate">Speak {voiceTaggingCountdown}s…</span>
-            </>
-          ) : voiceTagged ? (
-            <>
-              <Check className="w-3 h-3 shrink-0" />
-              <span className="truncate">Me Tagged</span>
-            </>
-          ) : (
-            <>
-              <Mic className="w-3 h-3 shrink-0 text-teal-400" />
-              <span className="truncate">+ Tag My Voice</span>
-            </>
-          )}
-        </button>
 
         <div className="flex items-center gap-1 shrink-0">
           <button
@@ -327,44 +321,18 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
-        </div>
-      </div>
 
-      {/* Inline 1-Tap Speaker Rename Bar (never interrupts the mic) */}
-      {renamingId && (
-        <form
-          onSubmit={submitRename}
-          className="shrink-0 rounded-lg vb-subtle border border-teal-400/50 px-2 py-1 flex items-center gap-1.5 min-w-0"
-        >
-          <span className="text-[10px] font-extrabold text-teal-400 shrink-0">
-            Rename {renamingId}:
-          </span>
-          <input
-            type="text"
-            value={renameDraft}
-            onChange={(e) => setRenameDraft(e.target.value)}
-            placeholder="e.g. Carlos"
-            aria-label={`Rename ${renamingId}`}
-            autoFocus
-            className="flex-1 min-w-0 h-7 rounded-md vb-card px-2 text-base sm:text-xs outline-none focus:border-teal-400"
-          />
-          <button
-            type="submit"
-            aria-label="Save speaker name"
-            className="h-7 px-2 rounded-md bg-teal-500 text-slate-950 font-extrabold text-[11px] shrink-0 cursor-pointer"
-          >
-            Save
-          </button>
           <button
             type="button"
-            onClick={() => setRenamingId(null)}
-            aria-label="Cancel rename"
-            className="h-7 w-7 rounded-md vb-card vb-text-muted inline-flex items-center justify-center shrink-0 cursor-pointer"
+            onClick={onJumpToOneToOne}
+            title="Switch to 1:1 Focus Mode for loud moments"
+            className="h-7 px-2 rounded-lg vb-subtle hover:border-teal-400 text-[10px] font-bold text-teal-400 inline-flex items-center gap-0.5 shrink-0 cursor-pointer"
           >
-            <X className="w-3.5 h-3.5" />
+            <span>1:1</span>
+            <ArrowUpRight className="w-3 h-3 shrink-0" />
           </button>
-        </form>
-      )}
+        </div>
+      </div>
 
       {/* Inline Undo Toast after Clear Feed */}
       {canUndoClear && (
@@ -384,7 +352,7 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
         </div>
       )}
 
-      {/* Internally Scrollable Chronological Caption Feed (Newest at Bottom) */}
+      {/* Internally Scrollable Chronological Live Subtitle Feed */}
       <div
         ref={feedRef}
         className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-0.5 flex flex-col"
@@ -392,44 +360,43 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
         {turns.length === 0 && !interimText ? (
           <div className="flex-1 flex flex-col items-center justify-center text-center px-4 gap-1.5">
             <Users className="w-6 h-6 text-indigo-400 opacity-80" />
-            <p className="text-sm font-bold">Auto Multi-Speaker Subtitles</p>
+            <p className="text-sm font-bold">Automatic Group Voice Recognition</p>
             <p className="text-xs vb-text-muted max-w-xs leading-relaxed">
-              Tap <strong>Speak English</strong> or <strong>Hablar Español</strong> to detect
-              speakers automatically, separate overlapping voices, and rename pills with 1 tap.
+              Tap <strong>+ Add Speaker</strong> to enroll anyone with a 4–5s voice sample, or
+              tap a mic button to start — voices switch automatically with zero tapping.
             </p>
           </div>
         ) : (
           <>
             {turns.map((turn) => {
-              const speakerId = String(
-                turn.groupSpeaker ?? (turn.speaker === 'en' ? 'Me' : 'S1')
-              );
-              const style = getSpeakerStyle(speakerId);
-              const displayLabel = resolveDisplayLabel(speakerId, turn.speakerLabel);
+              const speakerId = String(turn.groupSpeaker ?? 'GUEST_1');
+              const displayLabel =
+                turn.speakerLabel?.trim() ||
+                enrolledSpeakers.find((s) => s.speakerId === speakerId)?.name ||
+                (speakerId.startsWith('GUEST_')
+                  ? `Guest ${speakerId.replace('GUEST_', '')}`
+                  : speakerId);
+              const theme = resolveTurnTheme(speakerId, displayLabel, enrolledSpeakers);
               const isUnclear = Boolean(turn.unclear);
               const isOverlap = Boolean(turn.overlap);
 
               return (
                 <article
                   key={turn.id}
-                  data-speaker={speakerId}
+                  data-speaker={displayLabel}
                   data-overlap={isOverlap ? 'true' : 'false'}
                   data-unclear={isUnclear ? 'true' : 'false'}
-                  className={`vb-subtle rounded-lg px-2.5 py-2 border-l-4 ${style.borderCls} space-y-0.5 shrink-0 ${
+                  className={`vb-subtle rounded-lg px-2.5 py-2 border-l-4 ${theme.borderCls} space-y-0.5 shrink-0 ${
                     isUnclear ? 'opacity-75 border border-dashed border-amber-400/45' : ''
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1.5 text-[10px] tabular-nums">
                     <div className="flex items-center gap-1 min-w-0 flex-wrap">
-                      <button
-                        type="button"
-                        onClick={() => openRename(speakerId, turn.speakerLabel)}
-                        title={`Tap to rename ${displayLabel}`}
-                        className={`px-1.5 py-0.5 rounded font-extrabold border leading-none inline-flex items-center gap-1 cursor-pointer shrink-0 ${style.pillCls}`}
+                      <span
+                        className={`px-1.5 py-0.5 rounded font-extrabold border leading-none inline-flex items-center gap-1 shrink-0 ${theme.pillCls}`}
                       >
-                        <span className="max-w-[90px] truncate">{displayLabel}</span>
-                        <Pencil className="w-2.5 h-2.5 opacity-70 shrink-0" />
-                      </button>
+                        <span className="max-w-[110px] truncate">{displayLabel}</span>
+                      </span>
 
                       {isOverlap && (
                         <span
@@ -489,22 +456,101 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
               );
             })}
 
-            {/* Live Interim Caption Bubble at the bottom of the chronological feed */}
             {interimText && (
-              <div
-                className={`shrink-0 rounded-lg vb-subtle px-2.5 py-1.5 border-l-4 ${activeStyle.borderCls} border border-teal-400/35 flex items-center justify-between gap-2 text-xs`}
-              >
+              <div className="shrink-0 rounded-lg vb-subtle px-2.5 py-1.5 border-l-4 border-l-teal-400 border border-teal-400/35 flex items-center justify-between gap-2 text-xs">
                 <span className="truncate italic opacity-90">{interimText}</span>
                 <span className="shrink-0 text-[10px] font-bold text-teal-400 uppercase">
-                  {status === 'translating'
-                    ? 'Translating…'
-                    : `${resolveDisplayLabel(String(activeGroupSpeaker))} live`}
+                  {status === 'translating' ? 'Translating…' : 'Listening'}
                 </span>
               </div>
             )}
           </>
         )}
       </div>
+
+      {/* Compact "+ Add Speaker" Voice Enrollment Modal */}
+      {enrollModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Add speaker voice sample"
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-3"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) handleCloseEnrollModal();
+          }}
+        >
+          <div className="vb-card w-full max-w-sm rounded-2xl p-4 space-y-3.5 shadow-2xl border border-teal-500/40">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <UserPlus className="w-5 h-5 text-teal-400 shrink-0" />
+                <h2 className="text-base font-extrabold">Add Speaker</h2>
+              </div>
+              <button
+                type="button"
+                disabled={enrollingPhase !== 'idle'}
+                onClick={handleCloseEnrollModal}
+                aria-label="Close add speaker dialog"
+                className="h-9 w-9 rounded-xl vb-subtle inline-flex items-center justify-center disabled:opacity-40 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs vb-text-secondary leading-relaxed">
+              Have the speaker tap record and read one of these aloud. VBridge will automatically
+              detect their <strong>name</strong> and <strong>voice</strong> — no typing needed:
+            </p>
+
+            <div className="rounded-xl vb-subtle p-3 space-y-2 border border-slate-700/60">
+              <p className="text-xs font-bold text-teal-300 leading-snug">
+                &ldquo;My name is [Your Name], I am [Name]&rsquo;s friend.&rdquo;
+              </p>
+              <p className="text-xs font-bold text-amber-300 leading-snug">
+                &ldquo;Me llamo [Tu Nombre], soy amigo de [Nombre].&rdquo;
+              </p>
+            </div>
+
+            {enrollError && (
+              <div
+                role="alert"
+                className="rounded-xl bg-rose-500/15 border border-rose-400/40 px-3 py-2 text-xs font-semibold text-rose-300"
+              >
+                {enrollError}
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={enrollingPhase !== 'idle'}
+              onClick={() => void handleRecordSampleClick()}
+              className={`w-full h-12 rounded-xl font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-md cursor-pointer ${
+                enrollingPhase === 'recording'
+                  ? 'bg-rose-600 text-white animate-pulse'
+                  : enrollingPhase === 'analyzing'
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-teal-500 hover:bg-teal-400 text-slate-950'
+              }`}
+            >
+              {enrollingPhase === 'recording' ? (
+                <>
+                  <Mic className="w-4 h-4 shrink-0" />
+                  <span>Recording Voice Sample ({enrollingCountdown ?? 5}s)…</span>
+                </>
+              ) : enrollingPhase === 'analyzing' ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  <span>Extracting Name &amp; Voice Profile…</span>
+                </>
+              ) : (
+                <>
+                  <Mic className="w-4 h-4 shrink-0" />
+                  <span>Record Voice Sample (4–5s)</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
     </section>
   );
 };

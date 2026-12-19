@@ -12,15 +12,22 @@ interface VercelResponseLike {
   end(): void;
 }
 
+interface EnrolledSpeakerPayload {
+  speakerId?: string;
+  name?: string;
+  voiceProfile?: string;
+  sampleAudioBase64?: string;
+  sampleMimeType?: string;
+}
+
 interface GroupDiarizeBody {
   audioBase64?: string;
   mimeType?: string;
   targetLang?: string;
   knownSpeakers?: string[];
+  enrolledSpeakers?: EnrolledSpeakerPayload[];
   accent?: 'en-US' | 'en-IN' | 'en-GB' | 'en-AU';
   tone?: 'casual' | 'formal' | 'direct';
-  voiceSampleBase64?: string;
-  voiceSampleMimeType?: string;
 }
 
 export interface DiarizedTurn {
@@ -33,8 +40,9 @@ export interface DiarizedTurn {
   unclear: boolean;
 }
 
-const MAX_BASE64_LENGTH = 14 * 1024 * 1024; // ~10MB audio payload safety cap
-const MIN_BASE64_LENGTH = 350; // Tiny/empty audio chunks treated as silence
+const MAX_BASE64_LENGTH = 14 * 1024 * 1024;
+const MIN_BASE64_LENGTH = 350;
+const MAX_INLINE_AUDIO_REFS = 5; // Keep multi-audio payload fast & within Vercel limits
 
 function accentDisplayName(accent: string): string {
   switch (accent) {
@@ -142,17 +150,19 @@ export default async function handler(
       ? body.targetLang.trim()
       : accent;
 
-  const knownSpeakers = Array.isArray(body.knownSpeakers)
-    ? body.knownSpeakers
-        .map((s) => String(s).trim())
-        .filter(Boolean)
-        .slice(0, 10)
+  const enrolled = Array.isArray(body.enrolledSpeakers)
+    ? body.enrolledSpeakers
+        .map((s, idx) => ({
+          speakerId: String(s?.speakerId ?? `SPK_${idx + 1}`).trim(),
+          name: String(s?.name ?? '').trim(),
+          voiceProfile: String(s?.voiceProfile ?? '').trim(),
+          sampleAudioBase64:
+            typeof s?.sampleAudioBase64 === 'string' ? s.sampleAudioBase64.trim() : '',
+          sampleMimeType: sanitizeMimeType(s?.sampleMimeType),
+        }))
+        .filter((s) => s.name.length > 0)
+        .slice(0, 20)
     : [];
-
-  const hasVoiceSample =
-    typeof body.voiceSampleBase64 === 'string' &&
-    body.voiceSampleBase64.trim().length >= MIN_BASE64_LENGTH &&
-    body.voiceSampleBase64.trim().length <= MAX_BASE64_LENGTH;
 
   const registerInstruction =
     tone === 'formal'
@@ -161,19 +171,27 @@ export default async function handler(
         ? 'Use concise, direct Mexican Spanish when translating into Spanish.'
         : 'Use natural everyday Mexican Spanish ("tú") when translating into Spanish.';
 
+  const enrolledRosterBlock =
+    enrolled.length > 0
+      ? [
+          'ENROLLED SPEAKERS ROSTER (compare every voice in the main audio against these enrolled speakers):',
+          ...enrolled.map(
+            (s, i) =>
+              `  ${i + 1}. speakerId="${s.speakerId}", speakerLabel="${s.name}"${s.voiceProfile ? ` — Voice profile: ${s.voiceProfile}` : ''}`
+          ),
+        ].join('\n')
+      : 'No speakers enrolled yet. Label distinct voices automatically as speakerId="GUEST_1" / speakerLabel="Guest 1", speakerId="GUEST_2" / speakerLabel="Guest 2", etc.';
+
   const systemInstruction = [
-    'You are VBridge Group Diarization Engine — a real-time multi-speaker audio transcriber and interpreter for English ↔ Mexican Spanish (es-MX).',
-    'STRICT SPEAKER SEPARATION RULES:',
-    '1. Auto-detect and separate every distinct speaker in the audio clip using speakerId values "S1", "S2", "S3", "S4", "S5" (and speakerLabel "Speaker 1", "Speaker 2", etc.).',
-    knownSpeakers.length > 0
-      ? `2. Known participant names/labels in this conversation: ${knownSpeakers.join(', ')}. Use matching labels if clearly identifiable; otherwise use "Speaker 1", "Speaker 2", etc.`
-      : '2. Keep speaker IDs consistent within the clip ("S1", "S2", "S3", ...).',
-    hasVoiceSample
-      ? '3. A 4-second reference voice sample for the primary user ("Me") is attached first. Whenever the voice in the main audio clearly matches that reference sample, tag that turn with speakerId "Me" and speakerLabel "Me".'
-      : '3. Distinguish voices by pitch, timbre, and cadence.',
+    'You are VBridge Automatic Voice-Recognition Group Diarizer for English ↔ Mexican Spanish (es-MX).',
+    enrolledRosterBlock,
+    'STRICT SPEAKER RECOGNITION & SEPARATION RULES:',
+    '1. Automatically compare every spoken voice in the main conversation audio against the enrolled speakers (using both their attached reference voice clips and their vocal profiles).',
+    '2. When a voice matches an enrolled speaker, ALWAYS use that speaker\'s exact speakerId and speakerLabel (e.g., speakerLabel="Suman", speakerLabel="Sandeep") — switching automatically as speakers take turns.',
+    '3. UNENROLLED VOICES: If an unenrolled voice speaks, NEVER drop their speech and NEVER force-match them to a wrong enrolled name — assign a clean fallback speakerId="GUEST_1" / speakerLabel="Guest 1", "Guest 2", etc.',
     '4. OVERLAP / CROSSTALK RULE: NEVER merge two overlapping voices into one mashed sentence. When two or more people speak simultaneously, split them into separate turn objects in order of dominance/clarity and set "overlap": true on every overlapping turn.',
     '5. UNCLEAR AUDIO RULE: If a segment is too garbled, distant, or noisy to transcribe reliably, set "unclear": true and return only what was clearly heard (or "[unclear overlap]") — NEVER invent or hallucinate words.',
-    '6. SILENCE RULE: If the clip contains only silence, breathing, clinking dishes, or background noise with no intelligible speech, return { "turns": [] }.',
+    '6. SILENCE RULE: If the main conversation audio contains only silence, breathing, or background noise with no intelligible speech, return { "turns": [] }.',
     `7. TRANSLATION: Translate Mexican Spanish (es-MX) into natural ${accentName} (${targetLang}), and translate English into natural Mexican Spanish (es-MX). ${registerInstruction}`,
     'Return ONLY valid JSON matching the exact requested schema.',
   ].join('\n');
@@ -183,21 +201,30 @@ export default async function handler(
     | { type: 'audio'; data: string; mime_type: string }
   > = [];
 
-  if (hasVoiceSample && body.voiceSampleBase64) {
-    inputParts.push({
-      type: 'text',
-      text: 'Reference voice sample for speaker "Me" (do NOT transcribe this sample — use it only to recognize "Me" in the main group audio below):',
-    });
-    inputParts.push({
-      type: 'audio',
-      data: body.voiceSampleBase64.trim(),
-      mime_type: sanitizeMimeType(body.voiceSampleMimeType),
-    });
+  // Attach lightweight reference audio clips for enrolled speakers (capped for payload safety)
+  let attachedAudioCount = 0;
+  for (const sp of enrolled) {
+    if (
+      attachedAudioCount < MAX_INLINE_AUDIO_REFS &&
+      sp.sampleAudioBase64.length >= MIN_BASE64_LENGTH &&
+      sp.sampleAudioBase64.length <= 1.2 * 1024 * 1024
+    ) {
+      inputParts.push({
+        type: 'text',
+        text: `Reference voice sample for enrolled speaker "${sp.name}" (speakerId="${sp.speakerId}"). Do NOT transcribe this reference sample — use it only to recognize "${sp.name}" in the main audio below:`,
+      });
+      inputParts.push({
+        type: 'audio',
+        data: sp.sampleAudioBase64,
+        mime_type: sp.sampleMimeType,
+      });
+      attachedAudioCount += 1;
+    }
   }
 
   inputParts.push({
     type: 'text',
-    text: `Transcribe, diarize, and translate this group conversation segment (English ${accentName} ↔ Mexican Spanish es-MX). Return { "turns": [] } on silence.`,
+    text: `MAIN GROUP CONVERSATION AUDIO — identify speakers automatically, split any overlapping voices into separate turns with overlap=true, translate between ${accentName} and Mexican Spanish (es-MX), and return { "turns": [] } on silence:`,
   });
   inputParts.push({
     type: 'audio',
@@ -226,11 +253,11 @@ export default async function handler(
                 properties: {
                   speakerId: {
                     type: 'string',
-                    description: 'Short speaker ID: S1, S2, S3, S4, S5, or Me.',
+                    description: 'Matched enrolled speakerId (e.g. SPK_SUMAN_...) or GUEST_1 / GUEST_2.',
                   },
                   speakerLabel: {
                     type: 'string',
-                    description: 'Display label such as Speaker 1, Speaker 2, or Me.',
+                    description: 'Matched enrolled speaker name (e.g. "Suman") or "Guest 1".',
                   },
                   originalText: {
                     type: 'string',
@@ -246,7 +273,7 @@ export default async function handler(
                   },
                   overlap: {
                     type: 'boolean',
-                    description: 'True if another person spoke simultaneously during this turn.',
+                    description: 'True if multiple speakers spoke simultaneously during this turn.',
                   },
                   unclear: {
                     type: 'boolean',
@@ -300,9 +327,9 @@ export default async function handler(
         const translatedText = String(t.translatedText ?? '').trim();
         if (!originalText && !translatedText) return null;
 
-        const speakerId = String(t.speakerId ?? `S${idx + 1}`).trim() || `S${idx + 1}`;
+        const speakerId = String(t.speakerId ?? `GUEST_${idx + 1}`).trim() || `GUEST_${idx + 1}`;
         const speakerLabel =
-          String(t.speakerLabel ?? (speakerId === 'Me' ? 'Me' : `Speaker ${speakerId.replace(/^S/i, '') || idx + 1}`)).trim();
+          String(t.speakerLabel ?? `Guest ${idx + 1}`).trim() || `Guest ${idx + 1}`;
         const language = String(t.language ?? 'es-MX').trim() || 'es-MX';
         const overlap = Boolean(t.overlap);
         const unclear = Boolean(t.unclear);

@@ -68,9 +68,10 @@ import { GroupModeStage } from './components/GroupModeStage';
 import { MarketModeStage, MarketQuickPill } from './components/MarketModeStage';
 import { AuthUser, MASTER_ADMIN_USERNAME, authService } from './services/authService';
 import {
+  EnrolledSpeaker,
   GroupAudioRecorder,
-  VoiceEnrollmentSample,
   diarizeGroupSegment,
+  enrollSpeakerFromAudio,
   recordVoiceEnrollmentSample,
 } from './services/groupAudioService';
 
@@ -131,15 +132,19 @@ export function App(): React.ReactElement {
   const [appMode, setAppMode] = useState<AppMode>('face_to_face');
   const [scenario, setScenario] = useState<ScenarioMode>('one_to_one');
 
-  // Group Mode State
-  const [activeGroupSpeaker, setActiveGroupSpeaker] = useState<GroupSpeakerId>('S1');
-  const [speakerNames, setSpeakerNames] = useState<Record<string, string>>({});
+  // Group Mode State (Unlimited Voice-Enrolled Speakers + Auto-Diarization)
+  const [activeGroupSpeaker] = useState<GroupSpeakerId>('GUEST_1');
+  const [enrolledSpeakers, setEnrolledSpeakers] = useState<EnrolledSpeaker[]>([]);
+  const enrolledSpeakersRef = useRef<EnrolledSpeaker[]>([]);
+  enrolledSpeakersRef.current = enrolledSpeakers;
+  const [activeTalkingSpeakerId, setActiveTalkingSpeakerId] = useState<string | null>(null);
   const [diarizationMode, setDiarizationMode] = useState<'auto' | 'manual_fallback'>(() =>
     GroupAudioRecorder.isSupported() ? 'auto' : 'manual_fallback'
   );
   const [diarizingChunk, setDiarizingChunk] = useState(false);
-  const [voiceSample, setVoiceSample] = useState<VoiceEnrollmentSample | null>(null);
-  const [voiceTaggingCountdown, setVoiceTaggingCountdown] = useState<number | null>(null);
+  const [enrollingPhase, setEnrollingPhase] = useState<'idle' | 'recording' | 'analyzing'>('idle');
+  const [enrollingCountdown, setEnrollingCountdown] = useState<number | null>(null);
+  const [enrollError, setEnrollError] = useState<string | null>(null);
   const [groupFeedPaused, setGroupFeedPaused] = useState(false);
   const [groupAudioEnabled, setGroupAudioEnabled] = useState(false); // muted by default in Group mode
   const [groupTurns, setGroupTurns] = useState<TranscriptTurn[]>([]);
@@ -827,20 +832,12 @@ export function App(): React.ReactElement {
     setScenario(nextScenario);
   };
 
-  const handleSelectGroupSpeaker = (nextSpeaker: GroupSpeakerId) => {
-    if (nextSpeaker === activeGroupSpeaker) return;
-    // Flush any pending chunk under the previous speaker before switching tags
-    if (scenario === 'group') {
-      groupChunkerRef.current?.forceFlush('manual');
-    }
-    setActiveGroupSpeaker(nextSpeaker);
-  };
-
   const handleClearGroupFeed = () => {
     if (groupTurns.length === 0) return;
     if (undoClearTimerRef.current) clearTimeout(undoClearTimerRef.current);
     setClearedGroupBackup(groupTurns);
     setGroupTurns([]);
+    setActiveTalkingSpeakerId(null);
     undoClearTimerRef.current = setTimeout(() => {
       setClearedGroupBackup(null);
       undoClearTimerRef.current = null;
@@ -857,38 +854,53 @@ export function App(): React.ReactElement {
     setClearedGroupBackup(null);
   };
 
-  const handleRenameSpeaker = (speakerId: string, newLabel: string) => {
-    setSpeakerNames((prev) => {
-      const next = { ...prev };
-      if (!newLabel.trim()) {
-        delete next[speakerId];
-      } else {
-        next[speakerId] = newLabel.trim();
-      }
-      return next;
-    });
-  };
-
-  const handleTagMyVoice = async () => {
-    if (voiceTaggingCountdown !== null) return;
+  const handleStartEnrollSample = async (): Promise<boolean> => {
+    if (enrollingPhase !== 'idle') return false;
+    setEnrollError(null);
     resetActiveCapture();
-    const sample = await recordVoiceEnrollmentSample(4000, (sec) => {
-      setVoiceTaggingCountdown(sec > 0 ? sec : null);
+    setEnrollingPhase('recording');
+    const sample = await recordVoiceEnrollmentSample(4500, (sec) => {
+      setEnrollingCountdown(sec > 0 ? sec : null);
     });
-    setVoiceTaggingCountdown(null);
-    if (sample) {
-      setVoiceSample(sample);
-    } else {
-      setNotice({
-        kind: 'audio_capture',
-        title: 'Voice sample not captured',
-        message: 'Allow microphone access to tag your voice as "Me" in Group Mode.',
-      });
+    setEnrollingCountdown(null);
+
+    if (!sample) {
+      setEnrollingPhase('idle');
+      setEnrollError('Could not capture audio. Allow microphone access and speak for 4–5 seconds.');
+      return false;
     }
+
+    setEnrollingPhase('analyzing');
+    const res = await enrollSpeakerFromAudio({
+      audioBase64: sample.base64,
+      mimeType: sample.mimeType,
+      existingNames: enrolledSpeakersRef.current.map((s) => s.name),
+    });
+    setEnrollingPhase('idle');
+
+    if (!res.ok) {
+      setEnrollError(res.error);
+      return false;
+    }
+
+    setEnrolledSpeakers((prev) => [
+      ...prev,
+      {
+        speakerId: res.data.speakerId,
+        name: res.data.name,
+        voiceProfile: res.data.voiceProfile,
+        colorIndex: prev.length,
+        sampleAudioBase64: sample.base64,
+        sampleMimeType: sample.mimeType,
+        enrolledAt: Date.now(),
+      },
+    ]);
+    return true;
   };
 
-  const handleClearMyVoice = () => {
-    setVoiceSample(null);
+  const handleRemoveSpeaker = (speakerId: string) => {
+    setEnrolledSpeakers((prev) => prev.filter((s) => s.speakerId !== speakerId));
+    setActiveTalkingSpeakerId((prev) => (prev === speakerId ? null : prev));
   };
 
   const handleToggleGroupFeedPaused = () => {
@@ -911,19 +923,17 @@ export function App(): React.ReactElement {
             }
             setDiarizingChunk(true);
             try {
-              const knownNames = Object.values(speakerNames).filter(Boolean);
               const res = await diarizeGroupSegment({
                 audioBase64,
                 mimeType,
                 targetLang: cur.resolvedEnglishLocale,
-                knownSpeakers: knownNames,
+                enrolledSpeakers: enrolledSpeakersRef.current,
                 accent: cur.resolvedEnglishLocale,
                 tone: cur.tone,
-                voiceSample,
               });
 
               if (res === null) {
-                // /api/group-diarize unavailable (offline / local Vite dev) — gracefully fall back to manual STT
+                // /api/group-diarize unavailable (offline / local Vite dev) — gracefully fall back to Web Speech STT
                 setDiarizationMode('manual_fallback');
                 recorder.stop();
                 audioPipelineRef.current?.start(fallbackLocale);
@@ -961,6 +971,13 @@ export function App(): React.ReactElement {
                     unclear: t.unclear,
                   };
                 });
+
+                const lastActive = mapped[mapped.length - 1];
+                if (lastActive) {
+                  setActiveTalkingSpeakerId(
+                    String(lastActive.groupSpeaker ?? lastActive.speakerLabel ?? '')
+                  );
+                }
 
                 setGroupTurns((prev) => [...prev, ...mapped].slice(-60));
                 setClearedGroupBackup(null);
@@ -1661,16 +1678,15 @@ export function App(): React.ReactElement {
         ) : scenario === 'group' ? (
           <GroupModeStage
             turns={groupTurns}
-            activeGroupSpeaker={activeGroupSpeaker}
-            onSelectGroupSpeaker={handleSelectGroupSpeaker}
-            speakerNames={speakerNames}
-            onRenameSpeaker={handleRenameSpeaker}
-            diarizationMode={diarizationMode}
+            enrolledSpeakers={enrolledSpeakers}
+            activeTalkingSpeakerId={activeTalkingSpeakerId}
             diarizingChunk={diarizingChunk}
-            voiceTagged={voiceSample !== null}
-            voiceTaggingCountdown={voiceTaggingCountdown}
-            onTagMyVoice={() => void handleTagMyVoice()}
-            onClearMyVoice={handleClearMyVoice}
+            enrollingPhase={enrollingPhase}
+            enrollingCountdown={enrollingCountdown}
+            enrollError={enrollError}
+            onStartEnrollSample={handleStartEnrollSample}
+            onClearEnrollError={() => setEnrollError(null)}
+            onRemoveSpeaker={handleRemoveSpeaker}
             onJumpToOneToOne={() => handleSelectScenario('one_to_one')}
             feedPaused={groupFeedPaused}
             onToggleFeedPaused={handleToggleGroupFeedPaused}
