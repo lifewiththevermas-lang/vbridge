@@ -142,6 +142,7 @@ export function App(): React.ReactElement {
     GroupAudioRecorder.isSupported() ? 'auto' : 'manual_fallback'
   );
   const [diarizingChunk, setDiarizingChunk] = useState(false);
+  const [diarizeRetryHint, setDiarizeRetryHint] = useState<string | null>(null);
   const [enrollingPhase, setEnrollingPhase] = useState<'idle' | 'recording' | 'analyzing'>('idle');
   const [enrollingCountdown, setEnrollingCountdown] = useState<number | null>(null);
   const [enrollError, setEnrollError] = useState<string | null>(null);
@@ -988,14 +989,21 @@ export function App(): React.ReactElement {
                 tone: cur.tone,
               });
 
-              if (res === null) {
-                // /api/group-diarize unavailable (offline / local Vite dev) — gracefully fall back to Web Speech STT
+              if (res.status === 'unavailable') {
+                // /api/group-diarize unavailable (local Vite dev / unconfigured) — gracefully fall back to Web Speech STT
                 setDiarizationMode('manual_fallback');
                 recorder.stop();
                 audioPipelineRef.current?.start(fallbackLocale);
                 return;
               }
 
+              if (res.status === 'transient_error') {
+                // Non-blocking retry hint: keep MediaRecorder rolling continuously for the next 7s chunk
+                setDiarizeRetryHint(res.message);
+                return;
+              }
+
+              setDiarizeRetryHint(null);
               setLastLatencyMs(res.latencyMs);
               setLastAdapter('gemini');
 
@@ -1035,7 +1043,7 @@ export function App(): React.ReactElement {
                   );
                 }
 
-                setGroupTurns((prev) => [...prev, ...mapped].slice(-60));
+                setGroupTurns((prev) => [...prev, ...mapped].slice(-80));
                 setClearedGroupBackup(null);
                 setTurns((prev) => {
                   const next = [...[...mapped].reverse(), ...prev].slice(0, 50);
@@ -1737,6 +1745,7 @@ export function App(): React.ReactElement {
             enrolledSpeakers={enrolledSpeakers}
             activeTalkingSpeakerId={activeTalkingSpeakerId}
             diarizingChunk={diarizingChunk}
+            diarizeRetryHint={diarizeRetryHint}
             enrollingPhase={enrollingPhase}
             enrollingCountdown={enrollingCountdown}
             enrollError={enrollError}

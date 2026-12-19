@@ -24,6 +24,7 @@ interface GroupModeStageProps {
   enrolledSpeakers: EnrolledSpeaker[];
   activeTalkingSpeakerId: string | null;
   diarizingChunk: boolean;
+  diarizeRetryHint?: string | null;
   enrollingPhase: 'idle' | 'recording' | 'analyzing';
   enrollingCountdown: number | null;
   enrollError: string | null;
@@ -146,6 +147,7 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
   enrolledSpeakers,
   activeTalkingSpeakerId,
   diarizingChunk,
+  diarizeRetryHint,
   enrollingPhase,
   enrollingCountdown,
   enrollError,
@@ -166,17 +168,36 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
 }) => {
   const feedRef = useRef<HTMLDivElement>(null);
   const [enrollModalOpen, setEnrollModalOpen] = useState(false);
+  const [userScrolledUp, setUserScrolledUp] = useState(false);
 
   const isListening = status === 'listening' || status === 'translating';
 
+  // Auto-scroll to newest turn UNLESS the user has manually scrolled up to read earlier messages
   useEffect(() => {
-    if (!feedPaused && feedRef.current) {
+    if (!feedPaused && !userScrolledUp && feedRef.current) {
       feedRef.current.scrollTo({
         top: feedRef.current.scrollHeight,
         behavior: 'smooth',
       });
     }
-  }, [turns.length, interimText, diarizingChunk, feedPaused]);
+  }, [turns.length, interimText, diarizingChunk, feedPaused, userScrolledUp]);
+
+  const handleFeedScroll = () => {
+    const el = feedRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setUserScrolledUp(distanceFromBottom > 48);
+  };
+
+  const scrollToLatest = () => {
+    setUserScrolledUp(false);
+    if (feedRef.current) {
+      feedRef.current.scrollTo({
+        top: feedRef.current.scrollHeight,
+        behavior: 'smooth',
+      });
+    }
+  };
 
   const handleOpenEnrollModal = () => {
     onClearEnrollError();
@@ -266,11 +287,13 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
           <span className="truncate font-semibold">
             {feedPaused
               ? 'Paused'
-              : diarizingChunk
-                ? 'Transcribing...'
-                : isListening
-                  ? 'Listening (auto speaker + language)'
-                  : 'Ready • Tap Start to listen'}
+              : diarizeRetryHint
+                ? diarizeRetryHint
+                : diarizingChunk
+                  ? 'Transcribing...'
+                  : isListening
+                    ? 'Listening (auto speaker + language)'
+                    : 'Ready • Tap Start to listen'}
           </span>
         </div>
 
@@ -353,10 +376,12 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
       )}
 
       {/* Internally Scrollable Chronological Live Subtitle Feed */}
-      <div
-        ref={feedRef}
-        className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-0.5 flex flex-col"
-      >
+      <div className="relative flex-1 min-h-0 flex flex-col">
+        <div
+          ref={feedRef}
+          onScroll={handleFeedScroll}
+          className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-0.5 flex flex-col"
+        >
         {turns.length === 0 && !interimText ? (
           <div className="flex-1 flex flex-col items-center justify-center text-center px-4 gap-1.5">
             <Users className="w-6 h-6 text-indigo-400 opacity-80" />
@@ -466,6 +491,16 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
               </div>
             )}
           </>
+        )}
+        </div>
+        {userScrolledUp && turns.length > 0 && (
+          <button
+            type="button"
+            onClick={scrollToLatest}
+            className="absolute bottom-1.5 right-2 h-7 px-2.5 rounded-full bg-teal-500 text-slate-950 font-extrabold text-[10px] shadow-lg cursor-pointer"
+          >
+            ↓ Latest
+          </button>
         )}
       </div>
 

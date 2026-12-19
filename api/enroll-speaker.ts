@@ -173,7 +173,17 @@ export default async function handler(
       .trim();
 
     const parsed = JSON.parse(jsonCandidate) as { name?: string; voiceProfile?: string };
-    const extractedName = (parsed.name ?? '').trim().slice(0, 28) || `Speaker ${existingNames.length + 1}`;
+    const baseName =
+      (parsed.name ?? '').trim().slice(0, 28) || `Speaker ${existingNames.length + 1}`;
+    const existingLower = new Set(existingNames.map((n) => n.toLowerCase()));
+    let extractedName = baseName;
+    if (existingLower.has(extractedName.toLowerCase())) {
+      let suffix = 2;
+      while (existingLower.has(`${baseName} (${suffix})`.toLowerCase())) {
+        suffix += 1;
+      }
+      extractedName = `${baseName} (${suffix})`;
+    }
     const voiceProfile =
       (parsed.voiceProfile ?? '').trim().slice(0, 240) ||
       'Natural conversational voice sample.';

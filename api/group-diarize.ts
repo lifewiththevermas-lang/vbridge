@@ -43,7 +43,8 @@ export interface DiarizedTurn {
 
 const MAX_BASE64_LENGTH = 14 * 1024 * 1024;
 const MIN_BASE64_LENGTH = 350;
-const MAX_INLINE_AUDIO_REFS = 5; // Keep multi-audio payload fast & within Vercel limits
+const MAX_INLINE_AUDIO_REFS = 7; // Support full audio refs for up to 7-speaker tables
+const MAX_TOTAL_REF_BASE64_BYTES = 2.6 * 1024 * 1024;
 
 function accentDisplayName(accent: string): string {
   switch (accent) {
@@ -208,11 +209,13 @@ export default async function handler(
 
   // Attach lightweight reference audio clips for enrolled speakers (capped for payload safety)
   let attachedAudioCount = 0;
+  let totalRefBytes = 0;
   for (const sp of enrolled) {
     if (
       attachedAudioCount < MAX_INLINE_AUDIO_REFS &&
       sp.sampleAudioBase64.length >= MIN_BASE64_LENGTH &&
-      sp.sampleAudioBase64.length <= 1.2 * 1024 * 1024
+      sp.sampleAudioBase64.length <= 1.2 * 1024 * 1024 &&
+      totalRefBytes + sp.sampleAudioBase64.length <= MAX_TOTAL_REF_BASE64_BYTES
     ) {
       inputParts.push({
         type: 'text',
@@ -224,6 +227,7 @@ export default async function handler(
         mime_type: sp.sampleMimeType,
       });
       attachedAudioCount += 1;
+      totalRefBytes += sp.sampleAudioBase64.length;
     }
   }
 

@@ -1,4 +1,4 @@
-import { EnglishLocale, MexicoTone } from '../types';
+import type { EnglishLocale, MexicoTone } from '../types';
 
 export interface GroupDiarizedTurn {
   speakerId: string;
@@ -10,10 +10,10 @@ export interface GroupDiarizedTurn {
   unclear: boolean;
 }
 
-export interface GroupDiarizeResult {
-  turns: GroupDiarizedTurn[];
-  latencyMs: number;
-}
+export type GroupDiarizeOutcome =
+  | { status: 'ok'; turns: GroupDiarizedTurn[]; latencyMs: number }
+  | { status: 'unavailable' }
+  | { status: 'transient_error'; message: string };
 
 export interface EnrolledSpeaker {
   speakerId: string;
@@ -79,7 +79,7 @@ export async function enrollSpeakerFromAudio(params: {
   mimeType: string;
   existingNames: string[];
 }): Promise<{ ok: true; data: EnrollSpeakerResponse } | { ok: false; error: string }> {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return { ok: false, error: 'You are offline. Reconnect to enroll a speaker voice.' };
   }
 
@@ -149,15 +149,20 @@ export async function diarizeGroupSegment(params: {
   enrolledSpeakers: EnrolledSpeaker[];
   accent: EnglishLocale;
   tone: MexicoTone;
-}): Promise<GroupDiarizeResult | null> {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    return null;
+  timeoutMs?: number;
+}): Promise<GroupDiarizeOutcome> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { status: 'transient_error', message: 'Offline — retrying next chunk' };
   }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), params.timeoutMs ?? 15_000);
 
   try {
     const response = await fetch('/api/group-diarize', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
       body: JSON.stringify({
         audioBase64: params.audioBase64,
         mimeType: params.mimeType,
@@ -177,7 +182,7 @@ export async function diarizeGroupSegment(params: {
 
     const contentType = response.headers.get('content-type') ?? '';
     if (!contentType.includes('application/json')) {
-      return null;
+      return { status: 'unavailable' };
     }
 
     const payload = (await response.json()) as {
@@ -192,19 +197,31 @@ export async function diarizeGroupSegment(params: {
       response.status === 405 ||
       (response.status === 503 && payload.code === 'server_unconfigured')
     ) {
-      return null;
+      return { status: 'unavailable' };
     }
 
     if (!response.ok) {
-      return null;
+      return {
+        status: 'transient_error',
+        message: payload.error || `Server busy (${response.status}) — retrying next chunk`,
+      };
     }
 
     return {
+      status: 'ok',
       turns: Array.isArray(payload.turns) ? payload.turns : [],
       latencyMs: typeof payload.latencyMs === 'number' ? payload.latencyMs : 1,
     };
-  } catch {
-    return null;
+  } catch (err) {
+    const isAbort = err instanceof DOMException && err.name === 'AbortError';
+    return {
+      status: 'transient_error',
+      message: isAbort
+        ? 'Chunk timed out — listening continues'
+        : 'Network hiccup — retrying next chunk',
+    };
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
