@@ -82,7 +82,7 @@ export const PartyModeStage: React.FC<PartyModeStageProps> = ({
           aria-label="Lyric translation language"
           className="inline-flex items-center gap-1 shrink-0"
         >
-          <span className="text-[10px] font-bold vb-text-muted hidden xs:inline">Read in:</span>
+          <span className="text-[10px] font-bold vb-text-muted">Read in:</span>
           <div className="inline-flex rounded-lg vb-subtle p-0.5 shrink-0">
             {(
               [
