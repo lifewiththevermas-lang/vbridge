@@ -164,6 +164,7 @@ export const en = {
     playCallIntro: 'Play Call Intro',
     callIntroPlayed: 'Intro played',
     callDisclosure: 'AI translation active • Let the caller know their voice is being translated.',
+    callDisclosureShort: 'AI translation active • Inform caller',
     doneTranslate: 'Done • Translate',
     doneSendReply: 'Done • Send Reply',
     listeningStop: 'Done • Translate',

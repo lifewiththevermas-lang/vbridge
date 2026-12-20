@@ -407,10 +407,19 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
               {t.oneToOne.phone}
             </button>
           </div>
-          {isTranslating && (
+
+          {isTranslating ? (
             <span className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-300 shrink-0">
               <Loader2 className="w-3 h-3 animate-spin" />
               {t.oneToOne.translatingDots}
+            </span>
+          ) : (
+            <span
+              title={t.phone.callDisclosure}
+              className="flex-1 min-w-0 text-right text-[10.5px] sm:text-[11px] leading-tight vb-text-muted truncate"
+            >
+              <span className="sm:hidden">{t.phone.callDisclosureShort}</span>
+              <span className="hidden sm:inline">{t.phone.callDisclosure}</span>
             </span>
           )}
         </div>
@@ -999,68 +1008,62 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
         )}
 
         {/* STRICTLY 2 BIG SIDE-BY-SIDE BUTTONS: Translate | Answer (with crisp role micro-subtitles) */}
-        <div className="space-y-1 w-full max-w-full min-w-0">
-          <div className="grid grid-cols-2 gap-2.5 w-full max-w-full min-w-0">
-            <button
-              type="button"
-              onClick={onToggleCallerMic}
-              aria-pressed={isListeningCaller}
-              className={`h-14 min-w-0 px-2.5 rounded-2xl font-extrabold inline-flex flex-col items-center justify-center shadow-md active:scale-[0.98] transition cursor-pointer ${
-                isListeningCaller
-                  ? 'bg-rose-600 hover:bg-rose-500 text-white'
-                  : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
-              }`}
-            >
-              {isListeningCaller ? (
-                <span className="inline-flex items-center gap-1.5 max-w-full">
-                  <span className="w-2.5 h-2.5 rounded-full bg-white animate-pulse shrink-0" />
-                  <span className="truncate text-xs sm:text-sm">{t.phone.listeningStop}</span>
+        <div className="grid grid-cols-2 gap-2.5 w-full max-w-full min-w-0">
+          <button
+            type="button"
+            onClick={onToggleCallerMic}
+            aria-pressed={isListeningCaller}
+            className={`h-14 min-w-0 px-2.5 rounded-2xl font-extrabold inline-flex flex-col items-center justify-center shadow-md active:scale-[0.98] transition cursor-pointer ${
+              isListeningCaller
+                ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+            }`}
+          >
+            {isListeningCaller ? (
+              <span className="inline-flex items-center gap-1.5 max-w-full">
+                <span className="w-2.5 h-2.5 rounded-full bg-white animate-pulse shrink-0" />
+                <span className="truncate text-xs sm:text-sm">{t.phone.listeningStop}</span>
+              </span>
+            ) : (
+              <>
+                <span className="inline-flex items-center gap-1.5 text-sm leading-tight max-w-full">
+                  <Headphones className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{t.phone.translate}</span>
                 </span>
-              ) : (
-                <>
-                  <span className="inline-flex items-center gap-1.5 text-sm leading-tight max-w-full">
-                    <Headphones className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{t.phone.translate}</span>
-                  </span>
-                  <span className="text-[9.5px] sm:text-[10px] font-semibold opacity-80 leading-tight truncate max-w-full mt-0.5">
-                    {t.phone.translateSub}
-                  </span>
-                </>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleEnglishReplyMic}
-              aria-pressed={isSpeakingAnswer}
-              className={`h-14 min-w-0 px-2.5 rounded-2xl font-extrabold inline-flex flex-col items-center justify-center shadow-md active:scale-[0.98] transition cursor-pointer ${
-                isSpeakingAnswer
-                  ? 'bg-rose-600 hover:bg-rose-500 text-white'
-                  : 'bg-teal-500 hover:bg-teal-400 text-slate-950'
-              }`}
-            >
-              {isSpeakingAnswer ? (
-                <span className="inline-flex items-center gap-1.5 max-w-full">
-                  <span className="w-2.5 h-2.5 rounded-full bg-white animate-pulse shrink-0" />
-                  <span className="truncate text-xs sm:text-sm">{t.phone.speakingSend}</span>
+                <span className="text-[9.5px] sm:text-[10px] font-semibold opacity-80 leading-tight truncate max-w-full mt-0.5">
+                  {t.phone.translateSub}
                 </span>
-              ) : (
-                <>
-                  <span className="inline-flex items-center gap-1.5 text-sm leading-tight max-w-full">
-                    <Mic className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{t.phone.answer}</span>
-                  </span>
-                  <span className="text-[9.5px] sm:text-[10px] font-semibold opacity-80 leading-tight truncate max-w-full mt-0.5">
-                    {t.phone.answerSub}
-                  </span>
-                </>
-              )}
-            </button>
-          </div>
+              </>
+            )}
+          </button>
 
-          <p className="text-[9.5px] sm:text-[10px] vb-text-muted text-center truncate px-1">
-            {t.phone.callDisclosure}
-          </p>
+          <button
+            type="button"
+            onClick={onToggleEnglishReplyMic}
+            aria-pressed={isSpeakingAnswer}
+            className={`h-14 min-w-0 px-2.5 rounded-2xl font-extrabold inline-flex flex-col items-center justify-center shadow-md active:scale-[0.98] transition cursor-pointer ${
+              isSpeakingAnswer
+                ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                : 'bg-teal-500 hover:bg-teal-400 text-slate-950'
+            }`}
+          >
+            {isSpeakingAnswer ? (
+              <span className="inline-flex items-center gap-1.5 max-w-full">
+                <span className="w-2.5 h-2.5 rounded-full bg-white animate-pulse shrink-0" />
+                <span className="truncate text-xs sm:text-sm">{t.phone.speakingSend}</span>
+              </span>
+            ) : (
+              <>
+                <span className="inline-flex items-center gap-1.5 text-sm leading-tight max-w-full">
+                  <Mic className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{t.phone.answer}</span>
+                </span>
+                <span className="text-[9.5px] sm:text-[10px] font-semibold opacity-80 leading-tight truncate max-w-full mt-0.5">
+                  {t.phone.answerSub}
+                </span>
+              </>
+            )}
+          </button>
         </div>
 
         {/* Simple Text Input Bar with subtle Paperclip audio upload button (16px text-base prevents iOS auto-zoom) */}
