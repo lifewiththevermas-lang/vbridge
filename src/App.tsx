@@ -752,7 +752,7 @@ export function App(): React.ReactElement {
             callerPauseTimerRef.current = null;
           }
 
-          if (cur.autoTranslateCaller && cur.phoneDirection !== 'en_to_es') {
+          if (cur.autoTranslateCaller && bufferSpeakerRef.current === 'local') {
             callerPauseTimerRef.current = setTimeout(() => {
               callerPauseTimerRef.current = null;
               const combined = `${committedBufferRef.current} ${interimTextRef.current}`
@@ -763,12 +763,11 @@ export function App(): React.ReactElement {
               interimTextRef.current = '';
               setCommittedBuffer('');
               setInterimText('');
-              const isAuto = cur.phoneDirection === 'auto';
               void executeTranslation(combined, {
-                speakerOverride: isAuto ? null : 'local',
-                autoDetect: isAuto,
+                speakerOverride: 'local',
+                autoDetect: false,
                 detectedVoiceGender: detectedGenderRef.current,
-                skipAutoSpeak: false,
+                skipAutoSpeak: true,
               });
             }, 1500);
           }
@@ -1407,7 +1406,8 @@ export function App(): React.ReactElement {
   };
 
   const handleToggleCallerMic = () => {
-    const isCallerActive = activeSpeaker === 'local' && status === 'listening';
+    const isCallerActive =
+      activeSpeaker === 'local' && (status === 'listening' || status === 'echo_guard');
     if (isCallerActive) {
       if (callerPauseTimerRef.current) {
         clearTimeout(callerPauseTimerRef.current);
@@ -1425,6 +1425,7 @@ export function App(): React.ReactElement {
     setAudioUnlocked(true);
     ttsService.stop();
     audioPipelineRef.current?.stop();
+    setPhoneDirection('es_to_en');
     bufferSpeakerRef.current = 'local';
     setBufferSpeaker('local');
     setActiveSpeaker('local');
@@ -1433,7 +1434,8 @@ export function App(): React.ReactElement {
   };
 
   const handleToggleEnglishReplyMic = () => {
-    const isEnActive = activeSpeaker === 'en' && status === 'listening';
+    const isEnActive =
+      activeSpeaker === 'en' && (status === 'listening' || status === 'echo_guard');
     if (isEnActive) {
       const combined = `${committedBufferRef.current} ${interimTextRef.current}`
         .replace(/\s+/g, ' ')
@@ -1447,6 +1449,7 @@ export function App(): React.ReactElement {
           speakerOverride: 'en',
           autoDetect: false,
           detectedVoiceGender: capturedGender,
+          skipAutoSpeak: false,
         });
       }
       return;
@@ -1462,6 +1465,7 @@ export function App(): React.ReactElement {
     setAudioUnlocked(true);
     ttsService.stop();
     audioPipelineRef.current?.stop();
+    setPhoneDirection('en_to_es');
     committedBufferRef.current = '';
     interimTextRef.current = '';
     setCommittedBuffer('');
@@ -1534,7 +1538,8 @@ export function App(): React.ReactElement {
       .trim();
     const capturedGender = detectedGenderRef.current;
     if (!combined || isTranslating) return;
-    if (phoneDirection === 'en_to_es') {
+    const isEnglishReply = bufferSpeakerRef.current === 'en';
+    if (isEnglishReply) {
       audioPipelineRef.current?.stop();
       setActiveSpeaker(null);
     }
@@ -1542,12 +1547,11 @@ export function App(): React.ReactElement {
     interimTextRef.current = '';
     setCommittedBuffer('');
     setInterimText('');
-    const isAuto = phoneDirection === 'auto';
     await executeTranslation(combined, {
-      speakerOverride: isAuto ? null : phoneDirection === 'en_to_es' ? 'en' : 'local',
-      autoDetect: isAuto,
+      speakerOverride: isEnglishReply ? 'en' : 'local',
+      autoDetect: false,
       detectedVoiceGender: capturedGender,
-      skipAutoSpeak: false,
+      skipAutoSpeak: !isEnglishReply,
     });
   };
 
@@ -2135,6 +2139,7 @@ export function App(): React.ReactElement {
           <div className="flex-1 min-h-0 overflow-y-auto pr-0.5">
             <PhoneCallView
               tone={tone}
+              onChangeTone={setTone}
               englishLocale={resolvedEnglishLocale}
               phoneDirection={phoneDirection}
               onChangePhoneDirection={(next) => {
