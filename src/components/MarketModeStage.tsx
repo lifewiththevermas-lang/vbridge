@@ -3,7 +3,6 @@ import {
   Loader2,
   RotateCw,
   Send,
-  ShoppingBag,
   Volume2,
 } from 'lucide-react';
 import { PipelineStatus, TranscriptTurn } from '../types';
@@ -30,6 +29,7 @@ interface MarketModeStageProps {
   cardFlipped: boolean;
   trimmedLiveSpeech: string;
   isTranslating: boolean;
+  onSelectPreset: (preset: 'chat' | 'quick') => void;
   onTranslateLiveNow: () => void;
   onToggleFlip: () => void;
   onSpeakLoud: () => void;
@@ -50,6 +50,7 @@ export const MarketModeStage: React.FC<MarketModeStageProps> = ({
   cardFlipped,
   trimmedLiveSpeech,
   isTranslating,
+  onSelectPreset,
   onTranslateLiveNow,
   onToggleFlip,
   onSpeakLoud,
@@ -59,17 +60,35 @@ export const MarketModeStage: React.FC<MarketModeStageProps> = ({
 
   return (
     <section
-      aria-label="Market flash-card stage"
+      aria-label="Quick market flash-card stage"
       className={`flex-1 min-h-0 w-full max-w-full vb-card rounded-xl border-2 border-amber-400/70 p-2.5 sm:p-3 flex flex-col justify-between gap-2 overflow-hidden transition-transform ${
         status === 'translating' ? 'vb-shimmer' : ''
       } ${cardFlipped ? 'rotate-180' : ''}`}
     >
-      {/* Top 1-line mode & noise-filter status strip */}
+      {/* Top 1-line Chat | Quick preset pill + noise-filter status */}
       <div className="flex items-center justify-between gap-2 shrink-0 flex-nowrap overflow-hidden">
-        <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-300 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider shrink-0">
-          <ShoppingBag className="w-3 h-3" />
-          Market • Direct
-        </span>
+        <div
+          role="group"
+          aria-label="1:1 conversation style"
+          className="inline-flex items-center p-0.5 rounded-full vb-subtle shrink-0 h-7"
+        >
+          <button
+            type="button"
+            aria-pressed={false}
+            onClick={() => onSelectPreset('chat')}
+            className="h-6 px-2.5 rounded-full text-[10.5px] font-extrabold whitespace-nowrap cursor-pointer vb-text-secondary hover:text-teal-300"
+          >
+            Chat
+          </button>
+          <button
+            type="button"
+            aria-pressed={true}
+            onClick={() => onSelectPreset('quick')}
+            className="h-6 px-2.5 rounded-full text-[10.5px] font-extrabold whitespace-nowrap cursor-pointer bg-amber-500 text-slate-950 shadow-sm"
+          >
+            Quick
+          </button>
+        </div>
         <span className="text-[10px] vb-text-muted truncate tabular-nums">
           {status === 'translating' ? (
             <span className="inline-flex items-center gap-1 text-indigo-300 font-bold">
@@ -82,7 +101,7 @@ export const MarketModeStage: React.FC<MarketModeStageProps> = ({
               Street Noise Filter ON
             </span>
           ) : (
-            'Short & Punchy • High-Noise Filter'
+            'Direct • Market & Errands'
           )}
         </span>
       </div>

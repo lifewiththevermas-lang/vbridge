@@ -1995,7 +1995,7 @@ export function App(): React.ReactElement {
           ROW 2: SLIM MODE & TONE STRIP (h-8)
          ================================================================= */}
       <div className="h-8 shrink-0 flex items-center justify-between gap-1 min-w-0 w-full max-w-full">
-        {/* Left: 4-Way Scenario Segmented Pill (1:1 | Group | Market | Party) */}
+        {/* Left: 3-Way Balanced Scenario Segmented Pill (1:1 | Group | Party) */}
         <div
           role="tablist"
           aria-label="Scenario mode"
@@ -2005,11 +2005,14 @@ export function App(): React.ReactElement {
             [
               { id: 'one_to_one', label: '1:1' },
               { id: 'group', label: 'Group' },
-              { id: 'market', label: 'Market' },
               { id: 'party', label: 'Party' },
             ] as const
           ).map((item) => {
-            const active = appMode === 'face_to_face' && scenario === item.id;
+            const active =
+              appMode === 'face_to_face' &&
+              (item.id === 'one_to_one'
+                ? scenario === 'one_to_one' || scenario === 'market'
+                : scenario === item.id);
             return (
               <button
                 key={item.id}
@@ -2017,15 +2020,13 @@ export function App(): React.ReactElement {
                 role="tab"
                 aria-selected={active}
                 onClick={() => handleSelectScenario(item.id)}
-                className={`h-7 px-1.5 sm:px-2 rounded-md text-[10.5px] sm:text-xs font-bold cursor-pointer ${
+                className={`h-7 px-2.5 sm:px-3 rounded-md text-[11px] sm:text-xs font-bold cursor-pointer ${
                   active
-                    ? item.id === 'market'
-                      ? 'bg-amber-500 text-slate-950 shadow-sm'
-                      : item.id === 'group'
-                        ? 'bg-indigo-500 text-white shadow-sm'
-                        : item.id === 'party'
-                          ? 'bg-gradient-to-r from-teal-500 to-indigo-500 text-white shadow-sm'
-                          : 'bg-teal-500 text-slate-950 shadow-sm'
+                    ? item.id === 'group'
+                      ? 'bg-indigo-500 text-white shadow-sm'
+                      : item.id === 'party'
+                        ? 'bg-gradient-to-r from-teal-500 to-indigo-500 text-white shadow-sm'
+                        : 'bg-teal-500 text-slate-950 shadow-sm'
                     : 'vb-text-secondary hover:text-teal-300'
                 }`}
               >
@@ -2247,6 +2248,9 @@ export function App(): React.ReactElement {
             cardFlipped={cardFlipped}
             trimmedLiveSpeech={fullBufferedText.length >= 3 ? fullBufferedText : ''}
             isTranslating={isTranslating}
+            onSelectPreset={(preset) =>
+              handleSelectScenario(preset === 'quick' ? 'market' : 'one_to_one')
+            }
             onTranslateLiveNow={() => void handleTranslateBufferNow()}
             onToggleFlip={() => setCardFlipped((f) => !f)}
             onSpeakLoud={() => {
@@ -2357,9 +2361,33 @@ export function App(): React.ReactElement {
                 : ''
             } ${cardFlipped ? 'rotate-180' : ''}`}
           >
-            {/* Single compact status row (text-[10px], flex-nowrap overflow-hidden) */}
+            {/* Single compact header row: Chat | Quick preset pill + live status badges */}
             <div className="flex items-center justify-between gap-1.5 shrink-0 flex-nowrap overflow-hidden">
               <div className="flex items-center gap-1.5 min-w-0 flex-nowrap overflow-hidden">
+                {/* Symmetrical 2-way preset pill: Chat (default) | Quick (Market / Errands) */}
+                <div
+                  role="group"
+                  aria-label="1:1 conversation style"
+                  className="inline-flex items-center p-0.5 rounded-full vb-subtle shrink-0 h-7"
+                >
+                  <button
+                    type="button"
+                    aria-pressed={true}
+                    onClick={() => handleSelectScenario('one_to_one')}
+                    className="h-6 px-2.5 rounded-full text-[10.5px] font-extrabold whitespace-nowrap cursor-pointer bg-teal-500 text-slate-950 shadow-sm"
+                  >
+                    Chat
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={false}
+                    onClick={() => handleSelectScenario('market')}
+                    className="h-6 px-2.5 rounded-full text-[10.5px] font-extrabold whitespace-nowrap cursor-pointer vb-text-secondary hover:text-amber-300"
+                  >
+                    Quick
+                  </button>
+                </div>
+
                 <span
                   className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider shrink-0 tabular-nums ${
                     status === 'listening'

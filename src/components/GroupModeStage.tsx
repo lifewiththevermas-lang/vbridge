@@ -233,7 +233,7 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
         aria-label="Enrolled speakers"
         className="shrink-0 w-full max-w-full flex items-center gap-1.5 overflow-x-auto pb-0.5"
       >
-        {/* Compact Multi-Speaker | Lecture Context Pill */}
+        {/* Compact People | Lecture Context Pill (symmetrical with 1:1 Chat | Quick) */}
         <div
           role="group"
           aria-label="Group listening style"
@@ -241,7 +241,7 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
         >
           {(
             [
-              { value: 'multi', label: 'Multi-Speaker' },
+              { value: 'multi', label: 'People' },
               { value: 'lecture', label: 'Lecture' },
             ] as Array<{ value: GroupSubMode; label: string }>
           ).map((opt) => {
@@ -252,7 +252,7 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
                 type="button"
                 aria-pressed={active}
                 onClick={() => onChangeGroupSubMode(opt.value)}
-                className={`h-6 px-2 rounded-full text-[10px] font-extrabold whitespace-nowrap cursor-pointer ${
+                className={`h-6 px-2.5 rounded-full text-[10.5px] font-extrabold whitespace-nowrap cursor-pointer ${
                   active
                     ? 'bg-indigo-500 text-white shadow-sm'
                     : 'vb-text-secondary hover:text-indigo-300'
