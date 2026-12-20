@@ -15,6 +15,7 @@ import {
   Moon,
   Music,
   PhoneCall,
+  QrCode,
   RotateCw,
   Send,
   Settings,
@@ -67,6 +68,18 @@ import { AccountSecurityPanel } from './components/AccountSecurityPanel';
 import { GroupModeStage, GroupSubMode } from './components/GroupModeStage';
 import { MarketModeStage, MarketQuickPill } from './components/MarketModeStage';
 import { PartyModeStage } from './components/PartyModeStage';
+import {
+  BeforeInstallPromptEventLike,
+  InstallShareModal,
+} from './components/InstallShareModal';
+import {
+  AccessCodeGate,
+  getActiveAccessCode,
+  getAdminAccessCode,
+  getEnvAccessCode,
+  isAccessCodeUnlocked,
+  setAdminAccessCode,
+} from './components/AccessCodeGate';
 import { AuthUser, MASTER_ADMIN_USERNAME, authService } from './services/authService';
 import {
   EnrolledSpeaker,
@@ -130,6 +143,19 @@ export function App(): React.ReactElement {
   const [isMasterAdmin, setIsMasterAdmin] = useState<boolean>(
     () => authService.getAdminSession()?.username === MASTER_ADMIN_USERNAME
   );
+  const [accessUnlocked, setAccessUnlocked] = useState<boolean>(isAccessCodeUnlocked);
+  const [adminAccessDraft, setAdminAccessDraft] = useState<string>(getAdminAccessCode);
+  const [installModalOpen, setInstallModalOpen] = useState(false);
+  const [deferredInstallPrompt, setDeferredInstallPrompt] =
+    useState<BeforeInstallPromptEventLike | null>(null);
+  const [isStandalonePwa, setIsStandalonePwa] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const nav = window.navigator as Navigator & { standalone?: boolean };
+    return (
+      Boolean(nav.standalone) ||
+      window.matchMedia?.('(display-mode: standalone)').matches === true
+    );
+  });
 
   // Persistent user preferences & data
   const [settings, setSettings] = useState<AppSettings>(() => storageService.getSettings());
@@ -385,18 +411,31 @@ export function App(): React.ReactElement {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setSettingsOpen(false);
+        setInstallModalOpen(false);
         setOpenSheet('none');
       }
+    };
+    const onBeforeInstallPrompt = (e: Event) => {
+      e.preventDefault();
+      setDeferredInstallPrompt(e as BeforeInstallPromptEventLike);
+    };
+    const onAppInstalled = () => {
+      setDeferredInstallPrompt(null);
+      setIsStandalonePwa(true);
     };
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
     window.addEventListener('vozbridge-sw-updated', onSwUpdate);
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
+    window.addEventListener('appinstalled', onAppInstalled);
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('vozbridge-sw-updated', onSwUpdate);
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt);
+      window.removeEventListener('appinstalled', onAppInstalled);
     };
   }, []);
 
@@ -1743,9 +1782,34 @@ export function App(): React.ReactElement {
     [settings.preferredVoices, voices]
   );
 
+  const handleTriggerAndroidInstall = async (): Promise<boolean> => {
+    if (!deferredInstallPrompt) return false;
+    try {
+      await deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice;
+      if (choice.outcome === 'accepted') {
+        setDeferredInstallPrompt(null);
+        setIsStandalonePwa(true);
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  };
+
   // Route Guards
   if (isAdminRoute) {
     return <AdminConsole onExit={handleExitAdmin} />;
+  }
+
+  if (!accessUnlocked && !isMasterAdmin) {
+    return (
+      <AccessCodeGate
+        onUnlocked={() => setAccessUnlocked(true)}
+        onOpenAdmin={handleOpenAdmin}
+      />
+    );
   }
 
   if (!currentUser) {
@@ -1798,6 +1862,16 @@ export function App(): React.ReactElement {
           >
             <PhoneCall className="w-4 h-4 shrink-0" />
             <span className="hidden sm:inline">Phone</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setInstallModalOpen(true)}
+            aria-label="Install or share VBridge"
+            title="Install / Share QR"
+            className="h-9 w-9 inline-flex items-center justify-center rounded-xl vb-card hover:border-teal-500/60 cursor-pointer"
+          >
+            <QrCode className="w-4 h-4 text-teal-400" />
           </button>
 
           <button
@@ -2960,6 +3034,47 @@ export function App(): React.ReactElement {
                   options={MODEL_OPTIONS}
                   onChange={(model) => updateSettings({ geminiModel: model })}
                 />
+
+                {/* Admin-Controlled Optional Invite / Access Code Gate */}
+                <div className="pt-2 border-t border-indigo-500/25 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="admin-access-code"
+                      className="text-[11px] font-bold uppercase tracking-wider text-indigo-300"
+                    >
+                      Invite Access Code (Optional)
+                    </label>
+                    <span className="text-[10px] font-semibold vb-text-muted">
+                      {getEnvAccessCode()
+                        ? 'Locked via VITE_ACCESS_CODE'
+                        : getAdminAccessCode()
+                          ? 'Active on device'
+                          : 'Disabled (open)'}
+                    </span>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <input
+                      id="admin-access-code"
+                      type="text"
+                      value={adminAccessDraft}
+                      disabled={Boolean(getEnvAccessCode())}
+                      onChange={(e) => setAdminAccessDraft(e.target.value)}
+                      placeholder="Leave empty to disable"
+                      className="flex-1 min-w-0 h-9 rounded-lg vb-subtle px-2.5 text-base sm:text-xs outline-none focus:border-teal-500 disabled:opacity-50"
+                    />
+                    <button
+                      type="button"
+                      disabled={Boolean(getEnvAccessCode())}
+                      onClick={() => {
+                        setAdminAccessCode(adminAccessDraft);
+                        setAccessUnlocked(isAccessCodeUnlocked());
+                      }}
+                      className="h-9 px-3 rounded-lg bg-indigo-500 hover:bg-indigo-400 disabled:opacity-45 text-white font-bold text-xs cursor-pointer shrink-0"
+                    >
+                      Save
+                    </button>
+                  </div>
+                </div>
               </div>
             ) : (
               <div
@@ -3088,6 +3203,14 @@ export function App(): React.ReactElement {
           </div>
         </div>
       )}
+      <InstallShareModal
+        open={installModalOpen}
+        onClose={() => setInstallModalOpen(false)}
+        deferredPrompt={deferredInstallPrompt}
+        onTriggerAndroidInstall={handleTriggerAndroidInstall}
+        isStandalone={isStandalonePwa}
+        hasAccessCode={Boolean(getActiveAccessCode())}
+      />
     </div>
   );
 }
