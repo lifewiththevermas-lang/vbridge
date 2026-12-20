@@ -38,7 +38,6 @@ import {
   LocaleCode,
   MexicoTone,
   PipelineStatus,
-  SavedSession,
   ScenarioMode,
   SpeakerSide,
   TranscriptTurn,
@@ -103,7 +102,36 @@ import {
 } from './services/partyAudioService';
 import { UiLanguage, useLanguage } from './contexts/LanguageContext';
 
-const SIMPLE_SESSION_ID = 'vozbridge-en-mx-history';
+const LEGACY_SIMPLE_SESSION_ID = 'vozbridge-en-mx-history';
+const USER_HISTORY_PREFIX = 'vbridge_history_';
+const LEGACY_PURGED_FLAG = 'vbridge_legacy_history_purged_v1';
+
+function purgeLegacyGlobalHistoryOnce(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (window.localStorage.getItem(LEGACY_PURGED_FLAG) === '1') return;
+    storageService.deleteSession(LEGACY_SIMPLE_SESSION_ID);
+    const remaining = storageService.getSessions().filter((s) => s.corridor !== 'mexico');
+    storageService.saveSessions(remaining);
+    window.localStorage.setItem(LEGACY_PURGED_FLAG, '1');
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadUserHistory(user: AuthUser | null): TranscriptTurn[] {
+  purgeLegacyGlobalHistoryOnce();
+  // Guest history is strictly in-memory for the active session only (never persisted)
+  if (!user || user.role === 'guest') return [];
+  try {
+    const raw = window.localStorage.getItem(`${USER_HISTORY_PREFIX}${user.id}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as TranscriptTurn[]).slice(0, 50) : [];
+  } catch {
+    return [];
+  }
+}
 
 const MODEL_OPTIONS: DropdownOption<GeminiModelId>[] = [
   {
@@ -119,19 +147,6 @@ const MODEL_OPTIONS: DropdownOption<GeminiModelId>[] = [
     description: 'Higher nuance for idioms, medical, or formal phrasing.',
   },
 ];
-
-function loadInitialHistory(): TranscriptTurn[] {
-  const sessions = storageService.getSessions();
-  const saved = sessions.find((s) => s.id === SIMPLE_SESSION_ID);
-  if (saved && Array.isArray(saved.turns)) {
-    return [...saved.turns].reverse();
-  }
-  return sessions
-    .filter((s) => s.corridor === 'mexico')
-    .flatMap((s) => s.turns)
-    .sort((a, b) => b.timestamp - a.timestamp)
-    .slice(0, 30);
-}
 
 function checkIsAdminRoute(): boolean {
   if (typeof window === 'undefined') return false;
@@ -219,6 +234,11 @@ export function App(): React.ReactElement {
       subscription.unsubscribe();
     };
   }, []);
+
+  // Ensure 1:1 history is always strictly scoped to the active user.id (and empty for guests)
+  useEffect(() => {
+    setTurns(loadUserHistory(currentUser));
+  }, [currentUser?.id]);
   const [isMasterAdmin, setIsMasterAdmin] = useState<boolean>(
     () => authService.getAdminSession()?.username === MASTER_ADMIN_USERNAME
   );
@@ -263,7 +283,9 @@ export function App(): React.ReactElement {
       // ignore storage errors
     }
   }, []);
-  const [turns, setTurns] = useState<TranscriptTurn[]>(loadInitialHistory);
+  const [turns, setTurns] = useState<TranscriptTurn[]>(() =>
+    loadUserHistory(authService.getCurrentUser())
+  );
   const [glossary] = useState(() => storageService.getGlossary());
 
   // Mode & Scenario State
@@ -545,18 +567,18 @@ export function App(): React.ReactElement {
     };
   }, []);
 
-  const persistHistory = useCallback((nextTurns: TranscriptTurn[]) => {
-    const trimmed = nextTurns.slice(0, 50);
-    const session: SavedSession = {
-      id: SIMPLE_SESSION_ID,
-      title: 'VBridge EN ↔ ES-MX History',
-      corridor: 'mexico',
-      createdAt: trimmed[trimmed.length - 1]?.timestamp ?? Date.now(),
-      updatedAt: Date.now(),
-      pinned: true,
-      turns: [...trimmed].reverse(),
-    };
-    storageService.upsertSession(session);
+  const persistHistory = useCallback((nextTurns: TranscriptTurn[], userOverride?: AuthUser | null) => {
+    const targetUser = userOverride !== undefined ? userOverride : stateRef.current.currentUser;
+    // Guest history stays strictly in-memory for the active session (never written to localStorage)
+    if (!targetUser || targetUser.role === 'guest') return;
+    try {
+      window.localStorage.setItem(
+        `${USER_HISTORY_PREFIX}${targetUser.id}`,
+        JSON.stringify(nextTurns.slice(0, 50))
+      );
+    } catch {
+      // ignore storage quota errors
+    }
   }, []);
 
   const speakText = useCallback(
@@ -1880,7 +1902,13 @@ export function App(): React.ReactElement {
   const handleClearHistory = () => {
     setTurns([]);
     setGroupTurns([]);
-    storageService.deleteSession(SIMPLE_SESSION_ID);
+    try {
+      if (currentUser) {
+        window.localStorage.removeItem(`${USER_HISTORY_PREFIX}${currentUser.id}`);
+      }
+    } catch {
+      // ignore storage errors
+    }
     chunkerRef.current?.reset(true);
     groupChunkerRef.current?.reset(true);
   };
@@ -1994,7 +2022,33 @@ export function App(): React.ReactElement {
     }
   };
 
+  const wipeSessionWorkspace = (nextUser: AuthUser | null) => {
+    resetActiveCapture();
+    chunkerRef.current?.reset(true);
+    groupChunkerRef.current?.reset(true);
+    setTurns(loadUserHistory(nextUser));
+    setGroupTurns([]);
+    setClearedGroupBackup(null);
+    setEnrolledSpeakers([]);
+    setActiveTalkingSpeakerId(null);
+    setPartyEntries([]);
+    setPartyNowPlaying(null);
+    setAudioResult(null);
+    setAudioError(null);
+    setTypedInput('');
+    setLastLatencyMs(null);
+    setLastAdapter(null);
+    setCardFlipped(false);
+    setRetryPayload(null);
+    setIsTranslating(false);
+    setOpenSheet('none');
+    setSettingsOpen(false);
+    setAppMode('face_to_face');
+    setScenario('one_to_one');
+  };
+
   const handleAuthenticated = (user: AuthUser) => {
+    wipeSessionWorkspace(user);
     setCurrentUser(user);
     if (user.preferredAccent && user.preferredAccent !== settings.englishAccent) {
       updateSettings({ englishAccent: user.preferredAccent });
@@ -2002,9 +2056,7 @@ export function App(): React.ReactElement {
   };
 
   const handleUserLogout = () => {
-    resetActiveCapture();
-    setSettingsOpen(false);
-    setOpenSheet('none');
+    wipeSessionWorkspace(null);
     authService.logoutUser();
     setCurrentUser(null);
   };

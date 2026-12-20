@@ -22,7 +22,7 @@ import {
 } from '../services/authService';
 import { resetRequestService } from '../services/resetRequestService';
 import { CustomDropdown, DropdownOption } from './CustomDropdown';
-import { AppDisclaimer } from './AppDisclaimer';
+import { SumSanBadge } from './SumSanBadge';
 import { useLanguage } from '../contexts/LanguageContext';
 import { isSupabaseConfigured } from '../lib/supabase';
 
@@ -418,41 +418,60 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   ];
 
   return (
-    <div className="min-h-screen vb-canvas flex flex-col justify-between">
-      <main className="flex-1 w-full max-w-md mx-auto px-4 pt-8 pb-4 flex flex-col justify-center gap-5">
-        {/* Brand Header */}
-        <div className="text-center space-y-2">
+    <div
+      className="h-[100dvh] max-h-[100dvh] overflow-hidden vb-canvas flex flex-col justify-between p-3 gap-2"
+      style={{
+        paddingTop: 'max(0.75rem, env(safe-area-inset-top))',
+        paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))',
+      }}
+    >
+      {/* Compact Brand Header */}
+      <div className="shrink-0 text-center space-y-1">
+        <div className="inline-flex items-center justify-center gap-2.5">
           <img
             src="/icon.svg"
             alt="VBridge logo"
-            className="w-16 h-16 mx-auto rounded-2xl shadow-lg"
+            className="w-10 h-10 rounded-xl shadow-md shrink-0"
           />
-          <h1 className="text-3xl font-extrabold tracking-tight">VBridge</h1>
-          <p className="text-sm vb-text-secondary">
-            Real-Time Voice Bridge — EN ↔ ES-MX
-          </p>
+          <div className="text-left">
+            <h1 className="text-xl font-extrabold tracking-tight leading-none">VBridge</h1>
+            <p className="text-[11px] vb-text-secondary leading-tight mt-0.5">
+              Real-Time Voice Bridge — EN ↔ ES-MX
+            </p>
+          </div>
         </div>
+      </div>
 
-        {/* Auth Card */}
-        <section className="vb-card rounded-3xl p-5 sm:p-6 shadow-2xl space-y-5">
+      {/* Main Centered Auth Card (zero outer scroll) */}
+      <main className="flex-1 min-h-0 w-full max-w-md mx-auto flex flex-col justify-center overflow-hidden">
+        <section className="vb-card rounded-2xl p-4 shadow-2xl space-y-3 max-h-full overflow-y-auto">
+          {!isSupabaseConfigured && (
+            <div
+              role="status"
+              className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-200 font-medium text-center"
+            >
+              Local device mode — cloud auth activates when Supabase env vars are set.
+            </div>
+          )}
+
           {tab !== 'forgot' && tab !== 'reset_confirm' && (
             <div
               role="tablist"
               aria-label="Account options"
-              className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl vb-subtle"
+              className="grid grid-cols-2 gap-1 p-1 rounded-xl vb-subtle"
             >
               <button
                 type="button"
                 role="tab"
                 aria-selected={tab === 'signin'}
                 onClick={() => switchTab('signin')}
-                className={`min-h-[44px] rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                className={`h-9 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
                   tab === 'signin'
                     ? 'bg-teal-500 text-slate-950 shadow-sm'
                     : 'vb-text-secondary hover:text-teal-300'
                 }`}
               >
-                <LogIn className="w-4 h-4" />
+                <LogIn className="w-3.5 h-3.5" />
                 {t.auth.signIn}
               </button>
               <button
@@ -460,13 +479,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 role="tab"
                 aria-selected={tab === 'signup'}
                 onClick={() => switchTab('signup')}
-                className={`min-h-[44px] rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                className={`h-9 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
                   tab === 'signup'
                     ? 'bg-teal-500 text-slate-950 shadow-sm'
                     : 'vb-text-secondary hover:text-teal-300'
                 }`}
               >
-                <UserPlus className="w-4 h-4" />
+                <UserPlus className="w-3.5 h-3.5" />
                 {t.auth.createAccount}
               </button>
             </div>
@@ -484,9 +503,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
           {/* ---- SIGN IN FORM ---- */}
           {tab === 'signin' && (
-            <form onSubmit={(e) => void handleSignIn(e)} className="space-y-4">
+            <form onSubmit={(e) => void handleSignIn(e)} className="space-y-3">
               {lockoutSec > 0 && (
-                <div className="rounded-xl border border-amber-500/45 bg-amber-500/12 p-3 text-xs text-amber-200 font-semibold">
+                <div className="rounded-xl border border-amber-500/45 bg-amber-500/12 p-2.5 text-xs text-amber-200 font-semibold">
                   Sign-in temporarily locked due to 5 failed attempts. Please wait{' '}
                   <strong>{lockoutSec}s</strong>.
                 </div>
@@ -495,14 +514,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <div>
                 <label
                   htmlFor="signin-email"
-                  className="block text-xs font-bold uppercase tracking-wider vb-text-muted mb-1.5"
+                  className="block text-[11px] font-bold uppercase tracking-wider vb-text-muted mb-1"
                 >
                   {t.auth.email}
                 </label>
                 <div className="relative">
-                  <Mail className="w-4 h-4 vb-text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Mail className="w-4 h-4 vb-text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     id="signin-email"
+                    name="email"
                     type="email"
                     required
                     value={signInEmail}
@@ -514,7 +534,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     placeholder={t.auth.emailPlaceholder}
                     autoComplete="email"
                     aria-invalid={showSignInEmailError}
-                    className={`w-full min-h-[48px] rounded-xl vb-subtle pl-10 pr-10 text-base sm:text-sm outline-none border ${
+                    className={`w-full h-11 rounded-xl vb-subtle pl-9 pr-9 text-base sm:text-sm outline-none border ${
                       showSignInEmailError
                         ? 'border-rose-500/70 focus:border-rose-400'
                         : signInEmailCheck.valid
@@ -525,7 +545,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   {signInEmailCheck.valid && (
                     <CheckCircle2
                       aria-label="Valid email"
-                      className="w-4 h-4 text-emerald-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                      className="w-4 h-4 text-emerald-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
                     />
                   )}
                 </div>
@@ -538,7 +558,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <button
                     type="button"
                     onClick={() => setSignInEmail(signInEmailCheck.suggestedEmail!)}
-                    className="mt-1.5 text-xs font-semibold text-amber-300 hover:underline cursor-pointer inline-flex items-center gap-1"
+                    className="mt-1 text-xs font-semibold text-amber-300 hover:underline cursor-pointer inline-flex items-center gap-1"
                   >
                     {t.auth.didYouMean}{' '}
                     <strong className="underline">{signInEmailCheck.suggestedDomain}</strong>?
@@ -549,27 +569,28 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <div>
                 <label
                   htmlFor="signin-password"
-                  className="block text-xs font-bold uppercase tracking-wider vb-text-muted mb-1.5"
+                  className="block text-[11px] font-bold uppercase tracking-wider vb-text-muted mb-1"
                 >
                   Password
                 </label>
                 <div className="relative">
-                  <Lock className="w-4 h-4 vb-text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Lock className="w-4 h-4 vb-text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     id="signin-password"
+                    name="password"
                     type={showSignInPass ? 'text' : 'password'}
                     required
                     value={signInPassword}
                     onChange={(e) => setSignInPassword(e.target.value)}
                     placeholder="Enter your password"
                     autoComplete="current-password"
-                    className="w-full min-h-[48px] rounded-xl vb-subtle pl-10 pr-12 text-sm outline-none focus:border-teal-500"
+                    className="w-full h-11 rounded-xl vb-subtle pl-9 pr-11 text-base sm:text-sm outline-none focus:border-teal-500"
                   />
                   <button
                     type="button"
                     onClick={() => setShowSignInPass((s) => !s)}
                     aria-label={showSignInPass ? 'Hide password' : 'Show password'}
-                    className="absolute right-1 top-1/2 -translate-y-1/2 min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg vb-text-muted cursor-pointer"
+                    className="absolute right-1 top-1/2 -translate-y-1/2 h-9 w-9 inline-flex items-center justify-center rounded-lg vb-text-muted cursor-pointer"
                   >
                     {showSignInPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -602,7 +623,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <button
                 type="submit"
                 disabled={busy || lockoutSec > 0}
-                className="w-full min-h-[50px] rounded-2xl bg-teal-500 hover:bg-teal-400 disabled:opacity-45 text-slate-950 font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-lg transition cursor-pointer"
+                className="w-full h-11 rounded-xl bg-teal-500 hover:bg-teal-400 disabled:opacity-45 text-slate-950 font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-md transition cursor-pointer"
               >
                 <LogIn className="w-4 h-4" />
                 {lockoutSec > 0 ? `Locked (${lockoutSec}s)` : busy ? 'Signing in...' : 'Sign In'}
@@ -762,7 +783,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               />
 
               <div className="space-y-2 pt-0.5">
-                <label className="flex items-start gap-3 px-3.5 py-2.5 rounded-xl border border-transparent text-xs vb-text-secondary cursor-pointer select-none">
+                <label className="flex items-start gap-2.5 text-left text-xs leading-snug px-3.5 py-2 rounded-xl border border-transparent vb-text-secondary cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={voiceProfileOptIn}
@@ -772,7 +793,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <span className="leading-snug">{t.auth.voiceProfileOptIn}</span>
                 </label>
 
-                <label className="flex items-start gap-3 px-3.5 py-3 rounded-xl vb-subtle border border-slate-700/70 text-xs vb-text-secondary cursor-pointer select-none">
+                <label className="flex items-start gap-2.5 text-left text-xs leading-snug px-3.5 py-3 rounded-xl vb-subtle border border-slate-700/70 vb-text-secondary cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={acceptedDisclaimer}
@@ -991,21 +1012,49 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
           {/* ---- SINGLE CLEAN GUEST BUTTON ---- */}
           {tab !== 'forgot' && tab !== 'reset_confirm' && (
-            <div className="border-t border-slate-700/60 pt-4">
+            <div className="border-t border-slate-700/60 pt-2.5">
               <button
                 type="button"
                 onClick={handleGuest}
-                className="w-full min-h-[48px] rounded-2xl vb-subtle hover:border-teal-400 font-bold text-sm inline-flex items-center justify-center gap-2 transition cursor-pointer"
+                className="w-full h-10 rounded-xl vb-subtle hover:border-teal-400 font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition cursor-pointer"
               >
                 <UserCheck className="w-4 h-4 text-teal-400" />
-                Continue as Guest
+                {t.auth.continueAsGuest}
               </button>
             </div>
           )}
         </section>
       </main>
 
-      <AppDisclaimer onOpenAdmin={onOpenAdmin} />
+      {/* Compact Above-the-Fold Disclaimer + SUM & SAN LAB Branding */}
+      <footer className="shrink-0 w-full max-w-md mx-auto pt-1 flex flex-col items-center gap-1.5 text-center">
+        <p className="text-[10px] vb-text-muted leading-snug px-1">
+          VBridge provides AI-assisted real-time translation for everyday communication and is not
+          a certified medical, legal, or emergency interpreter.
+        </p>
+        <div className="flex items-center justify-center gap-2">
+          <SumSanBadge variant="compact" />
+          {(() => {
+            try {
+              if (window.localStorage.getItem('vbridge_admin_device') === 'true') {
+                return (
+                  <button
+                    type="button"
+                    onClick={onOpenAdmin}
+                    className="text-[10px] vb-text-muted hover:text-teal-400 px-1 py-0.5 rounded cursor-pointer"
+                    aria-label="Open admin console"
+                  >
+                    Admin
+                  </button>
+                );
+              }
+            } catch {
+              // ignore
+            }
+            return null;
+          })()}
+        </div>
+      </footer>
     </div>
   );
 };

@@ -8,6 +8,12 @@ const supabaseKey = (
 
 export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseKey);
 
+if (!isSupabaseConfigured && typeof console !== 'undefined') {
+  console.warn(
+    '[VBridge] Supabase Auth env vars (VITE_SUPABASE_URL / VITE_SUPABASE_PUBLISHABLE_KEY) are missing. Running in local device fallback mode.'
+  );
+}
+
 export const supabase: SupabaseClient | null =
   supabaseUrl && supabaseKey
     ? createClient(supabaseUrl, supabaseKey, {
