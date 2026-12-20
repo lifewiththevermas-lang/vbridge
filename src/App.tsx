@@ -2136,10 +2136,9 @@ export function App(): React.ReactElement {
          ================================================================= */}
       <main className="flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
         {appMode === 'phone_call' ? (
-          <div className="flex-1 min-h-0 overflow-y-auto pr-0.5">
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             <PhoneCallView
               tone={tone}
-              onChangeTone={setTone}
               englishLocale={resolvedEnglishLocale}
               phoneDirection={phoneDirection}
               onChangePhoneDirection={(next) => {
