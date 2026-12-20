@@ -1,4 +1,6 @@
+import type { User as SupabaseUser } from '@supabase/supabase-js';
 import { EnglishAccent } from '../types';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { resetRequestService } from './resetRequestService';
 
 export type UserRole = 'user' | 'guest';
@@ -268,6 +270,131 @@ class AuthService {
     } catch {
       // ignore
     }
+    if (isSupabaseConfigured && supabase) {
+      void supabase.auth.signOut().catch(() => undefined);
+    }
+  }
+
+  syncSupabaseUserToLocal(
+    sbUser: SupabaseUser,
+    accessToken?: string,
+    rememberMe = true
+  ): { user: AuthUser; session: AuthSession } {
+    const now = Date.now();
+    const email = (sbUser.email ?? '').trim().toLowerCase();
+    const meta = (sbUser.user_metadata ?? {}) as Record<string, unknown>;
+    const fullName =
+      typeof meta.full_name === 'string' && meta.full_name.trim()
+        ? meta.full_name.trim()
+        : email.split('@')[0] || 'VBridge User';
+    const preferredAccent = (
+      typeof meta.preferred_accent === 'string' ? meta.preferred_accent : 'auto'
+    ) as EnglishAccent;
+    const voiceProfileOptIn = Boolean(meta.voice_profile_opt_in);
+
+    const users = this.getUsers();
+    const existingIdx = users.findIndex(
+      (u) => u.id === sbUser.id || (email && u.email.toLowerCase() === email)
+    );
+
+    const existing = existingIdx >= 0 ? users[existingIdx] : null;
+    const user: AuthUser = existing
+      ? {
+          ...existing,
+          id: sbUser.id,
+          email: email || existing.email,
+          fullName: existing.fullName || fullName,
+          role: 'user',
+          lastActiveAt: now,
+        }
+      : {
+          id: sbUser.id,
+          fullName,
+          email,
+          role: 'user',
+          status: 'active',
+          preferredAccent,
+          voiceProfileOptIn,
+          voiceProfileStatus: voiceProfileOptIn ? 'opted_in' : 'not_set',
+          createdAt: now,
+          lastActiveAt: now,
+          translationCount: 0,
+          acceptedDisclaimerAt: now,
+        };
+
+    if (existingIdx >= 0) {
+      users[existingIdx] = user;
+    } else {
+      users.unshift(user);
+    }
+    this.saveUsers(users);
+
+    const session: AuthSession = {
+      token: accessToken || generateToken(),
+      userId: user.id,
+      email: user.email,
+      role: 'user',
+      createdAt: now,
+      rememberMe,
+    };
+    this.persistSession(session);
+    return { user, session };
+  }
+
+  async restoreSupabaseSession(): Promise<AuthUser | null> {
+    if (!isSupabaseConfigured || !supabase) return null;
+    try {
+      const { data } = await supabase.auth.getSession();
+      if (data.session?.user) {
+        const { user } = this.syncSupabaseUserToLocal(
+          data.session.user,
+          data.session.access_token,
+          true
+        );
+        return user;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  async requestSupabasePasswordReset(
+    email: string
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (!isSupabaseConfigured || !supabase) {
+      return { ok: false, error: 'Supabase is not configured.' };
+    }
+    const normalized = email.trim().toLowerCase();
+    const redirectTo =
+      typeof window !== 'undefined' ? window.location.origin : 'https://vbridge.vercel.app';
+    const { error } = await supabase.auth.resetPasswordForEmail(normalized, {
+      redirectTo,
+    });
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  }
+
+  async updateSupabasePassword(
+    newPassword: string
+  ): Promise<{ ok: true; email: string } | { ok: false; error: string }> {
+    if (!isSupabaseConfigured || !supabase) {
+      return { ok: false, error: 'Supabase is not configured.' };
+    }
+    if (newPassword.length < 8) {
+      return { ok: false, error: 'Password must be at least 8 characters long.' };
+    }
+    const { data, error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+    const email = (data.user?.email ?? '').trim().toLowerCase();
+    if (email) {
+      await this.completeAutomatedPasswordReset(email, newPassword);
+    }
+    return { ok: true, email };
   }
 
   async completeAutomatedPasswordReset(
@@ -334,6 +461,43 @@ class AuthService {
       };
     }
 
+    // Supabase Auth Sign Up when configured
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase.auth.signUp({
+        email,
+        password: input.password,
+        options: {
+          emailRedirectTo:
+            typeof window !== 'undefined' ? window.location.origin : undefined,
+          data: {
+            full_name: fullName,
+            preferred_accent: input.preferredAccent,
+            voice_profile_opt_in: input.voiceProfileOptIn,
+          },
+        },
+      });
+      if (error) {
+        return { ok: false, error: error.message };
+      }
+      if (!data.user) {
+        return { ok: false, error: 'Could not create account. Please try again.' };
+      }
+      if (!data.session) {
+        return {
+          ok: false,
+          error:
+            'Account created! Please check your email to confirm your address, then sign in.',
+        };
+      }
+      clearLockout(KEYS.LOCKOUT);
+      const synced = this.syncSupabaseUserToLocal(
+        data.user,
+        data.session.access_token,
+        input.rememberMe ?? true
+      );
+      return { ok: true, user: synced.user, session: synced.session };
+    }
+
     const salt = generateRandomSaltHex(16);
     const hash = await hashPasswordWithSalt(input.password, salt);
     const now = Date.now();
@@ -393,6 +557,35 @@ class AuthService {
     }
     if (!input.password) {
       return { ok: false, error: 'Please enter your password.' };
+    }
+
+    // Supabase Auth Sign In when configured
+    if (isSupabaseConfigured && supabase) {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email,
+        password: input.password,
+      });
+      if (error || !data.user || !data.session) {
+        const fail = recordFailure(KEYS.LOCKOUT);
+        if (fail.lockedUntil > 0) {
+          return {
+            ok: false,
+            error: 'Too many failed attempts. Account sign-in locked for 60s.',
+            lockedForSec: 60,
+          };
+        }
+        return {
+          ok: false,
+          error: error?.message || 'Invalid email or password.',
+        };
+      }
+      clearLockout(KEYS.LOCKOUT);
+      const synced = this.syncSupabaseUserToLocal(
+        data.user,
+        data.session.access_token,
+        input.rememberMe
+      );
+      return { ok: true, user: synced.user, session: synced.session };
     }
 
     const user = this.getUserByEmail(email);

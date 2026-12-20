@@ -85,6 +85,7 @@ import {
   setAdminAccessCode,
 } from './components/AccessCodeGate';
 import { AuthUser, MASTER_ADMIN_USERNAME, authService } from './services/authService';
+import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
   EnrolledSpeaker,
   GroupAudioRecorder,
@@ -173,14 +174,51 @@ export function App(): React.ReactElement {
   );
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(checkIsAdminRoute);
   const [resetTokenParam, setResetTokenParam] = useState<string | null>(getResetTokenFromUrl);
+  const [supabaseRecoveryActive, setSupabaseRecoveryActive] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.location.hash.includes('type=recovery');
+  });
   const handleResetTokenComplete = () => {
     setResetTokenParam(null);
-    if (typeof window !== 'undefined' && window.location.search.includes('resetToken')) {
+    setSupabaseRecoveryActive(false);
+    if (typeof window !== 'undefined') {
       const url = new URL(window.location.href);
       url.searchParams.delete('resetToken');
-      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+      url.searchParams.delete('code');
+      const cleanHash = url.hash.includes('type=recovery') ? '' : url.hash;
+      window.history.replaceState(null, '', url.pathname + url.search + cleanHash);
     }
   };
+
+  // Sync Supabase Auth session & PASSWORD_RECOVERY link handler
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return;
+    let active = true;
+    void authService.restoreSupabaseSession().then((restored) => {
+      if (active && restored) {
+        setCurrentUser((prev) => prev ?? restored);
+      }
+    });
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!active) return;
+      if (event === 'PASSWORD_RECOVERY') {
+        setSupabaseRecoveryActive(true);
+      } else if (event === 'SIGNED_IN' && session?.user) {
+        const { user } = authService.syncSupabaseUserToLocal(
+          session.user,
+          session.access_token,
+          true
+        );
+        setCurrentUser(user);
+      }
+    });
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
   const [isMasterAdmin, setIsMasterAdmin] = useState<boolean>(
     () => authService.getAdminSession()?.username === MASTER_ADMIN_USERNAME
   );
@@ -2058,13 +2096,14 @@ export function App(): React.ReactElement {
     );
   }
 
-  if (resetTokenParam || !currentUser) {
+  if (resetTokenParam || supabaseRecoveryActive || !currentUser) {
     return (
       <AuthScreen
         onAuthenticated={handleAuthenticated}
         onOpenAdmin={handleOpenAdmin}
         defaultAccent={settings.englishAccent}
         initialResetToken={resetTokenParam}
+        isSupabaseRecovery={supabaseRecoveryActive}
         onResetComplete={handleResetTokenComplete}
       />
     );

@@ -24,6 +24,7 @@ import { resetRequestService } from '../services/resetRequestService';
 import { CustomDropdown, DropdownOption } from './CustomDropdown';
 import { AppDisclaimer } from './AppDisclaimer';
 import { useLanguage } from '../contexts/LanguageContext';
+import { isSupabaseConfigured } from '../lib/supabase';
 
 const RFC_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
@@ -75,6 +76,7 @@ interface AuthScreenProps {
   onOpenAdmin: () => void;
   defaultAccent: EnglishAccent;
   initialResetToken?: string | null;
+  isSupabaseRecovery?: boolean;
   onResetComplete?: () => void;
 }
 
@@ -92,11 +94,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   onOpenAdmin,
   defaultAccent,
   initialResetToken = null,
+  isSupabaseRecovery = false,
   onResetComplete,
 }) => {
   const { t } = useLanguage();
   const [tab, setTab] = useState<AuthTab>(() =>
-    initialResetToken ? 'reset_confirm' : 'signin'
+    initialResetToken || isSupabaseRecovery ? 'reset_confirm' : 'signin'
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -236,6 +239,23 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
     setBusy(true);
     try {
+      // 1. Primary path: Supabase Auth automated password reset email
+      if (isSupabaseConfigured) {
+        const sbRes = await authService.requestSupabasePasswordReset(email);
+        if (!sbRes.ok) {
+          setError(sbRes.error);
+          return;
+        }
+        await resetRequestService.createRequest(email, 'auto_email');
+        setForgotDone({
+          mode: 'auto_email',
+          message:
+            'If an account exists for that email, a single-use reset link has been sent (expires in 15 minutes).',
+        });
+        return;
+      }
+
+      // 2. Fallback path: /api/request-reset (Resend) or Admin queue
       const resp = await fetch('/api/request-reset', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -299,7 +319,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const handleConfirmResetSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!initialResetToken) {
+    if (!isSupabaseRecovery && !initialResetToken) {
       setError('Reset link is missing or invalid.');
       return;
     }
@@ -314,6 +334,25 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
     setBusy(true);
     try {
+      // 1. Supabase Auth recovery session flow
+      if (isSupabaseRecovery && isSupabaseConfigured) {
+        const sbRes = await authService.updateSupabasePassword(resetNewPass);
+        if (!sbRes.ok) {
+          setError(sbRes.error);
+          return;
+        }
+        if (sbRes.email) {
+          resetRequestService.markAutoResetCompleted(sbRes.email);
+          setSignInEmail(sbRes.email);
+        }
+        setResetNewPass('');
+        setResetConfirmPass('');
+        setResetSuccess(true);
+        onResetComplete?.();
+        return;
+      }
+
+      // 2. Custom /api/confirm-reset token flow
       const resp = await fetch('/api/confirm-reset', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
