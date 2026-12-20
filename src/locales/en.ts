@@ -230,6 +230,31 @@ export const en = {
       "AI translation is real-time assistance—always announce you're using a translator on calls, and never rely on it for medical or legal emergencies.",
     startBtn: 'Start Translating',
   },
+  auth: {
+    signIn: 'Sign In',
+    signingIn: 'Signing in...',
+    createAccount: 'Create Account',
+    creatingAccount: 'Creating Account...',
+    fullName: 'Full Name',
+    fullNamePlaceholder: 'Your full name',
+    email: 'Email',
+    emailPlaceholder: 'you@example.com',
+    invalidEmail: 'Please enter a valid email address',
+    didYouMean: 'Did you mean',
+    password: 'Password',
+    passwordMin8: 'Password (min 8 characters)',
+    passwordPlaceholder: 'Enter your password',
+    createStrongPass: 'Create a strong password',
+    confirmPassword: 'Confirm Password',
+    confirmPlaceholder: 'Re-enter password',
+    preferredAccent: 'Preferred English Accent',
+    rememberMe: 'Remember me',
+    forgotPassword: 'Forgot Password?',
+    voiceProfileOptIn: 'Set up my 10-second Voice Profile later in Settings (optional)',
+    termsAgree:
+      'I agree to the Terms & acknowledge that VBridge provides AI-assisted translation for everyday communication and is not a certified medical, legal, or emergency interpreter.',
+    continueAsGuest: 'Continue as Guest',
+  },
 };
 
 export type Translations = typeof en;

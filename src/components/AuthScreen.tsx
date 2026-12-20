@@ -23,6 +23,52 @@ import {
 import { resetRequestService } from '../services/resetRequestService';
 import { CustomDropdown, DropdownOption } from './CustomDropdown';
 import { AppDisclaimer } from './AppDisclaimer';
+import { useLanguage } from '../contexts/LanguageContext';
+
+const RFC_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+const EMAIL_DOMAIN_TYPOS: Record<string, string> = {
+  'gmial.com': 'gmail.com',
+  'gamil.com': 'gmail.com',
+  'gmal.com': 'gmail.com',
+  'gmai.com': 'gmail.com',
+  'gnail.com': 'gmail.com',
+  'gmail.co': 'gmail.com',
+  'yaho.com': 'yahoo.com',
+  'yahooo.com': 'yahoo.com',
+  'yhoo.com': 'yahoo.com',
+  'hotmial.com': 'hotmail.com',
+  'hotmal.com': 'hotmail.com',
+  'hotamil.com': 'hotmail.com',
+  'outlok.com': 'outlook.com',
+  'outloo.com': 'outlook.com',
+  'iclod.com': 'icloud.com',
+};
+
+interface LiveEmailCheck {
+  trimmed: string;
+  valid: boolean;
+  suggestedDomain: string | null;
+  suggestedEmail: string | null;
+}
+
+function analyzeEmail(raw: string): LiveEmailCheck {
+  const trimmed = raw.trim();
+  const valid = RFC_EMAIL_REGEX.test(trimmed);
+  let suggestedDomain: string | null = null;
+  let suggestedEmail: string | null = null;
+  const atIdx = trimmed.indexOf('@');
+  if (atIdx > 0) {
+    const localPart = trimmed.slice(0, atIdx);
+    const domainPart = trimmed.slice(atIdx + 1).toLowerCase();
+    const fix = EMAIL_DOMAIN_TYPOS[domainPart];
+    if (fix) {
+      suggestedDomain = fix;
+      suggestedEmail = `${localPart}@${fix}`;
+    }
+  }
+  return { trimmed, valid, suggestedDomain, suggestedEmail };
+}
 
 interface AuthScreenProps {
   onAuthenticated: (user: AuthUser) => void;
@@ -44,6 +90,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   onOpenAdmin,
   defaultAccent,
 }) => {
+  const { t } = useLanguage();
   const [tab, setTab] = useState<AuthTab>('signin');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -53,6 +100,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   // Sign In state
   const [signInEmail, setSignInEmail] = useState('');
+  const [signInEmailTouched, setSignInEmailTouched] = useState(false);
+  const [signInEmailDebounced, setSignInEmailDebounced] = useState('');
   const [signInPassword, setSignInPassword] = useState('');
   const [showSignInPass, setShowSignInPass] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
@@ -60,6 +109,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   // Create Account state
   const [fullName, setFullName] = useState('');
   const [signUpEmail, setSignUpEmail] = useState('');
+  const [signUpEmailTouched, setSignUpEmailTouched] = useState(false);
+  const [signUpEmailDebounced, setSignUpEmailDebounced] = useState('');
   const [signUpPassword, setSignUpPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showSignUpPass, setShowSignUpPass] = useState(false);
@@ -72,6 +123,31 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [forgotDone, setForgotDone] = useState(false);
 
   const strength = evaluatePasswordStrength(signUpPassword);
+  const signInEmailCheck = analyzeEmail(signInEmail);
+  const signUpEmailCheck = analyzeEmail(signUpEmail);
+
+  // Debounce live email error display so we don't yell on the very first character
+  useEffect(() => {
+    const timer = setTimeout(() => setSignInEmailDebounced(signInEmail), 350);
+    return () => clearTimeout(timer);
+  }, [signInEmail]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setSignUpEmailDebounced(signUpEmail), 350);
+    return () => clearTimeout(timer);
+  }, [signUpEmail]);
+
+  const showSignInEmailError =
+    signInEmailCheck.trimmed.length > 0 &&
+    !signInEmailCheck.valid &&
+    (signInEmailTouched ||
+      (signInEmailDebounced === signInEmail && signInEmailCheck.trimmed.length >= 4));
+
+  const showSignUpEmailError =
+    signUpEmailCheck.trimmed.length > 0 &&
+    !signUpEmailCheck.valid &&
+    (signUpEmailTouched ||
+      (signUpEmailDebounced === signUpEmail && signUpEmailCheck.trimmed.length >= 4));
 
   // Live countdown while locked out
   useEffect(() => {
@@ -202,7 +278,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 }`}
               >
                 <LogIn className="w-4 h-4" />
-                Sign In
+                {t.auth.signIn}
               </button>
               <button
                 type="button"
@@ -216,7 +292,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 }`}
               >
                 <UserPlus className="w-4 h-4" />
-                Create Account
+                {t.auth.createAccount}
               </button>
             </div>
           )}
@@ -246,7 +322,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   htmlFor="signin-email"
                   className="block text-xs font-bold uppercase tracking-wider vb-text-muted mb-1.5"
                 >
-                  Email
+                  {t.auth.email}
                 </label>
                 <div className="relative">
                   <Mail className="w-4 h-4 vb-text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -256,11 +332,43 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     required
                     value={signInEmail}
                     onChange={(e) => setSignInEmail(e.target.value)}
-                    placeholder="you@example.com"
+                    onBlur={() => {
+                      setSignInEmail((v) => v.trim());
+                      setSignInEmailTouched(true);
+                    }}
+                    placeholder={t.auth.emailPlaceholder}
                     autoComplete="email"
-                    className="w-full min-h-[48px] rounded-xl vb-subtle pl-10 pr-3.5 text-sm outline-none focus:border-teal-500"
+                    aria-invalid={showSignInEmailError}
+                    className={`w-full min-h-[48px] rounded-xl vb-subtle pl-10 pr-10 text-base sm:text-sm outline-none border ${
+                      showSignInEmailError
+                        ? 'border-rose-500/70 focus:border-rose-400'
+                        : signInEmailCheck.valid
+                          ? 'border-emerald-500/50 focus:border-teal-500'
+                          : 'border-transparent focus:border-teal-500'
+                    }`}
                   />
+                  {signInEmailCheck.valid && (
+                    <CheckCircle2
+                      aria-label="Valid email"
+                      className="w-4 h-4 text-emerald-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    />
+                  )}
                 </div>
+                {showSignInEmailError && (
+                  <p role="alert" className="mt-1 text-xs text-rose-400 font-medium">
+                    {t.auth.invalidEmail}
+                  </p>
+                )}
+                {signInEmailCheck.suggestedDomain && signInEmailCheck.suggestedEmail && (
+                  <button
+                    type="button"
+                    onClick={() => setSignInEmail(signInEmailCheck.suggestedEmail!)}
+                    className="mt-1.5 text-xs font-semibold text-amber-300 hover:underline cursor-pointer inline-flex items-center gap-1"
+                  >
+                    {t.auth.didYouMean}{' '}
+                    <strong className="underline">{signInEmailCheck.suggestedDomain}</strong>?
+                  </button>
+                )}
               </div>
 
               <div>
@@ -335,7 +443,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   htmlFor="signup-name"
                   className="block text-xs font-bold uppercase tracking-wider vb-text-muted mb-1"
                 >
-                  Full Name
+                  {t.auth.fullName}
                 </label>
                 <input
                   id="signup-name"
@@ -343,8 +451,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   required
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
-                  placeholder="Your full name"
-                  className="w-full min-h-[46px] rounded-xl vb-subtle px-3.5 text-sm outline-none focus:border-teal-500"
+                  placeholder={t.auth.fullNamePlaceholder}
+                  className="w-full min-h-[46px] rounded-xl vb-subtle px-3.5 text-base sm:text-sm outline-none focus:border-teal-500"
                 />
               </div>
 
@@ -353,18 +461,52 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   htmlFor="signup-email"
                   className="block text-xs font-bold uppercase tracking-wider vb-text-muted mb-1"
                 >
-                  Email
+                  {t.auth.email}
                 </label>
-                <input
-                  id="signup-email"
-                  type="email"
-                  required
-                  value={signUpEmail}
-                  onChange={(e) => setSignUpEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  autoComplete="email"
-                  className="w-full min-h-[46px] rounded-xl vb-subtle px-3.5 text-sm outline-none focus:border-teal-500"
-                />
+                <div className="relative">
+                  <input
+                    id="signup-email"
+                    type="email"
+                    required
+                    value={signUpEmail}
+                    onChange={(e) => setSignUpEmail(e.target.value)}
+                    onBlur={() => {
+                      setSignUpEmail((v) => v.trim());
+                      setSignUpEmailTouched(true);
+                    }}
+                    placeholder={t.auth.emailPlaceholder}
+                    autoComplete="email"
+                    aria-invalid={showSignUpEmailError}
+                    className={`w-full min-h-[46px] rounded-xl vb-subtle pl-3.5 pr-10 text-base sm:text-sm outline-none border ${
+                      showSignUpEmailError
+                        ? 'border-rose-500/70 focus:border-rose-400'
+                        : signUpEmailCheck.valid
+                          ? 'border-emerald-500/50 focus:border-teal-500'
+                          : 'border-transparent focus:border-teal-500'
+                    }`}
+                  />
+                  {signUpEmailCheck.valid && (
+                    <CheckCircle2
+                      aria-label="Valid email"
+                      className="w-4 h-4 text-emerald-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    />
+                  )}
+                </div>
+                {showSignUpEmailError && (
+                  <p role="alert" className="mt-1 text-xs text-rose-400 font-medium">
+                    {t.auth.invalidEmail}
+                  </p>
+                )}
+                {signUpEmailCheck.suggestedDomain && signUpEmailCheck.suggestedEmail && (
+                  <button
+                    type="button"
+                    onClick={() => setSignUpEmail(signUpEmailCheck.suggestedEmail!)}
+                    className="mt-1.5 text-xs font-semibold text-amber-300 hover:underline cursor-pointer inline-flex items-center gap-1"
+                  >
+                    {t.auth.didYouMean}{' '}
+                    <strong className="underline">{signUpEmailCheck.suggestedDomain}</strong>?
+                  </button>
+                )}
               </div>
 
               <div>
@@ -444,37 +586,35 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 compact
               />
 
-              <label className="flex items-start gap-2.5 text-xs vb-text-secondary cursor-pointer select-none pt-1">
-                <input
-                  type="checkbox"
-                  checked={voiceProfileOptIn}
-                  onChange={(e) => setVoiceProfileOptIn(e.target.checked)}
-                  className="w-4 h-4 mt-0.5 accent-teal-500 shrink-0"
-                />
-                <span>Set up my 10-second Voice Profile later in Settings (optional)</span>
-              </label>
+              <div className="space-y-2 pt-0.5">
+                <label className="flex items-start gap-3 px-3.5 py-2.5 rounded-xl border border-transparent text-xs vb-text-secondary cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={voiceProfileOptIn}
+                    onChange={(e) => setVoiceProfileOptIn(e.target.checked)}
+                    className="w-4 h-4 mt-0.5 accent-teal-500 shrink-0 rounded"
+                  />
+                  <span className="leading-snug">{t.auth.voiceProfileOptIn}</span>
+                </label>
 
-              <label className="flex items-start gap-2.5 text-xs vb-text-secondary cursor-pointer select-none rounded-xl vb-subtle p-3 border border-slate-700/70">
-                <input
-                  type="checkbox"
-                  checked={acceptedDisclaimer}
-                  onChange={(e) => setAcceptedDisclaimer(e.target.checked)}
-                  className="w-4 h-4 mt-0.5 accent-teal-500 shrink-0"
-                />
-                <span>
-                  I agree to the Terms &amp; acknowledge that VBridge provides AI-assisted
-                  translation for everyday communication and is not a certified medical, legal, or
-                  emergency interpreter.
-                </span>
-              </label>
+                <label className="flex items-start gap-3 px-3.5 py-3 rounded-xl vb-subtle border border-slate-700/70 text-xs vb-text-secondary cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={acceptedDisclaimer}
+                    onChange={(e) => setAcceptedDisclaimer(e.target.checked)}
+                    className="w-4 h-4 mt-0.5 accent-teal-500 shrink-0 rounded"
+                  />
+                  <span className="leading-snug">{t.auth.termsAgree}</span>
+                </label>
+              </div>
 
               <button
                 type="submit"
-                disabled={busy}
+                disabled={busy || !signUpEmailCheck.valid || !acceptedDisclaimer}
                 className="w-full min-h-[50px] rounded-2xl bg-teal-500 hover:bg-teal-400 disabled:opacity-45 text-slate-950 font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-lg transition cursor-pointer"
               >
                 <UserPlus className="w-4 h-4" />
-                {busy ? 'Creating Account...' : 'Create Account'}
+                {busy ? t.auth.creatingAccount : t.auth.createAccount}
               </button>
             </form>
           )}
