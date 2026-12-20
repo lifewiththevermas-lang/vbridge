@@ -78,8 +78,11 @@ import {
 } from './services/groupAudioService';
 import {
   PartyLyricEntry,
+  PartyLyricsOutcome,
   PartyTargetLang,
+  PartyVocalRecorder,
   analyzePartyLyrics,
+  dedupeBoundaryLines,
 } from './services/partyAudioService';
 
 const SIMPLE_SESSION_ID = 'vozbridge-en-mx-history';
@@ -177,8 +180,17 @@ export function App(): React.ReactElement {
   const [partyProcessing, setPartyProcessing] = useState(false);
   const [partyInstrumental, setPartyInstrumental] = useState(false);
   const [partyStatusHint, setPartyStatusHint] = useState<string | null>(null);
-  const partyRecorderRef = useRef<GroupAudioRecorder | null>(null);
-  const partyQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const partyRecorderRef = useRef<PartyVocalRecorder | null>(null);
+  const partyEntriesRef = useRef<PartyLyricEntry[]>([]);
+  partyEntriesRef.current = partyEntries;
+  const partyNowPlayingRef = useRef<{ artist?: string; songTitle?: string } | null>(null);
+  partyNowPlayingRef.current = partyNowPlaying;
+  const partySessionAbortRef = useRef<AbortController | null>(null);
+  const partyPendingMapRef = useRef<Map<number, PartyLyricsOutcome>>(new Map());
+  const partyNextSeqRef = useRef(1);
+  const partyVerseGroupRef = useRef(1);
+  const partyInFlightCountRef = useRef(0);
+  const partyStallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Phone Call Mode State
   const [autoTranslateCaller, setAutoTranslateCaller] = useState(true);
@@ -786,6 +798,8 @@ export function App(): React.ReactElement {
       pipeline.destroy();
       groupRecorderRef.current?.stop();
       partyRecorderRef.current?.stop();
+      partySessionAbortRef.current?.abort();
+      if (partyStallTimerRef.current) clearTimeout(partyStallTimerRef.current);
       chunker.reset(true);
       groupChunker.reset(true);
       ttsService.stop();
@@ -833,6 +847,14 @@ export function App(): React.ReactElement {
     audioPipelineRef.current?.stop();
     groupRecorderRef.current?.stop();
     partyRecorderRef.current?.stop();
+    partySessionAbortRef.current?.abort();
+    partySessionAbortRef.current = null;
+    if (partyStallTimerRef.current) {
+      clearTimeout(partyStallTimerRef.current);
+      partyStallTimerRef.current = null;
+    }
+    partyPendingMapRef.current.clear();
+    partyInFlightCountRef.current = 0;
     ttsService.stop();
     clearSpeechBuffer();
     setDiarizingChunk(false);
@@ -1019,14 +1041,105 @@ export function App(): React.ReactElement {
     }
   };
 
+  const stopPartySessionCleanly = () => {
+    partyRecorderRef.current?.stop();
+    partySessionAbortRef.current?.abort();
+    partySessionAbortRef.current = null;
+    if (partyStallTimerRef.current) {
+      clearTimeout(partyStallTimerRef.current);
+      partyStallTimerRef.current = null;
+    }
+    partyPendingMapRef.current.clear();
+    partyInFlightCountRef.current = 0;
+    setPartyListening(false);
+    setPartyProcessing(false);
+    setPartyInstrumental(false);
+    setPartyStatusHint(null);
+    setStatus('idle');
+  };
+
+  const drainOrderedPartyResponses = () => {
+    if (partyStallTimerRef.current) {
+      clearTimeout(partyStallTimerRef.current);
+      partyStallTimerRef.current = null;
+    }
+
+    const pending = partyPendingMapRef.current;
+    while (pending.has(partyNextSeqRef.current)) {
+      const seq = partyNextSeqRef.current;
+      const res = pending.get(seq)!;
+      pending.delete(seq);
+      partyNextSeqRef.current += 1;
+
+      if (res.status === 'aborted') continue;
+
+      if (res.status === 'unavailable') {
+        stopPartySessionCleanly();
+        setPartyStatusHint('Requires live Vercel backend (/api/party-lyrics)');
+        return;
+      }
+
+      if (res.status === 'transient_error') {
+        setPartyStatusHint(res.message);
+        continue;
+      }
+
+      setPartyStatusHint(null);
+      setLastLatencyMs(res.latencyMs);
+
+      if (res.songTitle || res.artist) {
+        setPartyNowPlaying((prev) => ({
+          artist: res.artist || prev?.artist,
+          songTitle: res.songTitle || prev?.songTitle,
+        }));
+      }
+
+      if (!res.detected || res.lines.length === 0) {
+        setPartyInstrumental(true);
+        partyVerseGroupRef.current += 1;
+        continue;
+      }
+
+      setPartyInstrumental(false);
+      const deduped = dedupeBoundaryLines(partyEntriesRef.current, res.lines);
+      if (deduped.length === 0) continue;
+
+      const now = Date.now();
+      const lastEntry = partyEntriesRef.current[partyEntriesRef.current.length - 1];
+      if (lastEntry && now - lastEntry.timestamp > 14_000) {
+        partyVerseGroupRef.current += 1;
+      }
+      const verseGroup = partyVerseGroupRef.current;
+
+      const nextLines: PartyLyricEntry[] = deduped.map((line, idx) => ({
+        id: `pty-${seq}-${idx}-${now}`,
+        seq,
+        verseGroup,
+        timestamp: now + idx,
+        original: line.original,
+        translated: line.translated,
+        sameLanguage: res.sameLanguage,
+        sourceLang: res.sourceLang,
+      }));
+      setPartyEntries((prev) => [...prev, ...nextLines].slice(-120));
+    }
+
+    // If a later seq arrived early while an earlier seq is still slow, guard against infinite stall
+    if (pending.size > 0) {
+      partyStallTimerRef.current = setTimeout(() => {
+        partyStallTimerRef.current = null;
+        const keys = [...partyPendingMapRef.current.keys()].sort((a, b) => a - b);
+        if (keys.length > 0 && keys[0] > partyNextSeqRef.current) {
+          partyNextSeqRef.current = keys[0];
+          drainOrderedPartyResponses();
+        }
+      }, 1800);
+    }
+  };
+
   const handleTogglePartyListening = async () => {
     if (partyListening || partyRecorderRef.current?.isRunning()) {
-      partyRecorderRef.current?.stop();
-      setPartyListening(false);
-      setPartyProcessing(false);
-      setPartyInstrumental(false);
-      setPartyStatusHint(null);
-      setStatus('idle');
+      stopPartySessionCleanly();
       return;
     }
 
@@ -1037,77 +1150,65 @@ export function App(): React.ReactElement {
     audioPipelineRef.current?.stop();
     groupRecorderRef.current?.stop();
     partyRecorderRef.current?.stop();
+    partySessionAbortRef.current?.abort();
 
-    if (!GroupAudioRecorder.isSupported()) {
+    if (!PartyVocalRecorder.isSupported()) {
       setPartyStatusHint('Microphone recording unavailable in this browser');
       return;
     }
 
-    const recorder = new GroupAudioRecorder(
-      {
-        onSegmentReady: (audioBase64, mimeType) => {
-          partyQueueRef.current = partyQueueRef.current.then(async () => {
-            if (stateRef.current.scenario !== 'party' || !recorder.isRunning()) return;
-            setPartyProcessing(true);
-            try {
-              const res = await analyzePartyLyrics({
-                audioBase64,
-                mimeType,
-                targetLang: partyTargetLangRef.current,
-              });
+    const sessionAbort = new AbortController();
+    partySessionAbortRef.current = sessionAbort;
+    partyPendingMapRef.current.clear();
+    partyNextSeqRef.current = 1;
+    partyInFlightCountRef.current = 0;
 
-              if (res.status === 'unavailable') {
-                setPartyStatusHint('Requires live Vercel backend (/api/party-lyrics)');
-                recorder.stop();
-                setPartyListening(false);
-                setStatus('idle');
-                return;
-              }
+    const recorder = new PartyVocalRecorder({
+      onInstrumentalBeat: () => {
+        if (stateRef.current.scenario !== 'party') return;
+        setPartyInstrumental(true);
+        partyVerseGroupRef.current += 1;
+      },
+      onPhraseReady: ({ seq, base64, mimeType }) => {
+        if (stateRef.current.scenario !== 'party' || sessionAbort.signal.aborted) return;
 
-              if (res.status === 'transient_error') {
-                setPartyStatusHint(res.message);
-                return;
-              }
+        partyInFlightCountRef.current += 1;
+        setPartyProcessing(true);
 
-              setPartyStatusHint(null);
-              setLastLatencyMs(res.latencyMs);
+        const known = partyNowPlayingRef.current;
+        const previousLines = partyEntriesRef.current
+          .slice(-2)
+          .map((e) => e.original)
+          .filter(Boolean);
 
-              if (res.songTitle || res.artist) {
-                setPartyNowPlaying({
-                  artist: res.artist,
-                  songTitle: res.songTitle,
-                });
-              }
-
-              if (!res.detected || res.lines.length === 0) {
-                setPartyInstrumental(true);
-                return;
-              }
-
-              setPartyInstrumental(false);
-              const now = Date.now();
-              const nextLines: PartyLyricEntry[] = res.lines.map((line, idx) => ({
-                id: `pty-${now}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
-                timestamp: now + idx,
-                original: line.original,
-                translated: line.translated,
-                sameLanguage: res.sameLanguage,
-                sourceLang: res.sourceLang,
-              }));
-              setPartyEntries((prev) => [...prev, ...nextLines].slice(-120));
-            } finally {
+        void analyzePartyLyrics({
+          audioBase64: base64,
+          mimeType,
+          targetLang: partyTargetLangRef.current,
+          currentSong:
+            known?.songTitle || known?.artist
+              ? { title: known.songTitle, artist: known.artist }
+              : null,
+          previousLines,
+          signal: sessionAbort.signal,
+        })
+          .then((outcome) => {
+            if (sessionAbort.signal.aborted) return;
+            partyPendingMapRef.current.set(seq, outcome);
+            drainOrderedPartyResponses();
+          })
+          .finally(() => {
+            partyInFlightCountRef.current = Math.max(0, partyInFlightCountRef.current - 1);
+            if (partyInFlightCountRef.current === 0) {
               setPartyProcessing(false);
             }
           });
-        },
-        onError: () => {
-          setPartyStatusHint('Allow microphone access to listen to music');
-          setPartyListening(false);
-          setStatus('idle');
-        },
       },
-      7000
-    );
+      onError: () => {
+        stopPartySessionCleanly();
+        setPartyStatusHint('Allow microphone access to listen to music');
+      },
+    });
 
     partyRecorderRef.current = recorder;
     const started = await recorder.start();
@@ -1115,8 +1216,7 @@ export function App(): React.ReactElement {
       setPartyListening(true);
       setStatus('listening');
     } else {
-      setPartyListening(false);
-      setStatus('idle');
+      stopPartySessionCleanly();
     }
   };
 

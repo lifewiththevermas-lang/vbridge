@@ -177,22 +177,38 @@ export const PartyModeStage: React.FC<PartyModeStageProps> = ({
             </div>
           ) : (
             <>
-              {entries.map((entry) => (
-                <article
-                  key={entry.id}
-                  style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 68px' }}
-                  className="vb-subtle rounded-xl px-3 py-2.5 border-l-4 border-l-indigo-400 space-y-1 shrink-0"
-                >
-                  <p className="text-xl sm:text-2xl font-bold leading-snug break-words">
-                    {entry.translated}
-                  </p>
-                  {!entry.sameLanguage && entry.original !== entry.translated && (
-                    <p className="text-xs text-slate-400 leading-snug break-words">
-                      {entry.original}
-                    </p>
-                  )}
-                </article>
-              ))}
+              {(() => {
+                // Group consecutive lines into progressive verses/paragraphs
+                const verses: Array<{ groupId: number; items: PartyLyricEntry[] }> = [];
+                for (const entry of entries) {
+                  const last = verses[verses.length - 1];
+                  if (last && last.groupId === entry.verseGroup) {
+                    last.items.push(entry);
+                  } else {
+                    verses.push({ groupId: entry.verseGroup, items: [entry] });
+                  }
+                }
+                return verses.map((verse) => (
+                  <article
+                    key={`verse-${verse.groupId}-${verse.items[0]?.id}`}
+                    style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 88px' }}
+                    className="vb-subtle rounded-xl px-3 py-2.5 border-l-4 border-l-indigo-400 space-y-2.5 shrink-0"
+                  >
+                    {verse.items.map((entry) => (
+                      <div key={entry.id} className="space-y-0.5">
+                        <p className="text-xl sm:text-2xl font-bold leading-snug break-words">
+                          {entry.translated}
+                        </p>
+                        {!entry.sameLanguage && entry.original !== entry.translated && (
+                          <p className="text-xs text-slate-400 leading-snug break-words">
+                            {entry.original}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </article>
+                ));
+              })()}
 
               {instrumentalBeat && isListening && (
                 <div className="shrink-0 self-center rounded-full bg-teal-500/15 border border-teal-400/40 text-teal-300 px-3 py-1 text-[11px] font-bold animate-pulse">

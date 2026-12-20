@@ -16,6 +16,8 @@ interface PartyLyricsBody {
   audioBase64?: string;
   mimeType?: string;
   targetLang?: 'en' | 'es-MX';
+  currentSong?: { title?: string; artist?: string } | null;
+  previousLines?: string[];
 }
 
 export interface PartyLyricLine {
@@ -90,7 +92,6 @@ export default async function handler(
   const body = parseBody(req.body);
   const audioBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
 
-  // Empty/silent/tiny chunks -> instrumental/no vocals cleanly
   if (!audioBase64 || audioBase64.length < MIN_BASE64_LENGTH) {
     res.status(200).json({ detected: false, lines: [], latencyMs: 1 });
     return;
@@ -108,15 +109,37 @@ export default async function handler(
       ? 'natural everyday Mexican Spanish (es-MX)'
       : 'natural, expressive English (en)';
 
+  const knownTitle =
+    typeof body.currentSong?.title === 'string' ? body.currentSong.title.trim().slice(0, 80) : '';
+  const knownArtist =
+    typeof body.currentSong?.artist === 'string' ? body.currentSong.artist.trim().slice(0, 80) : '';
+  const hasKnownSong = Boolean(knownTitle || knownArtist);
+
+  const previousLines = Array.isArray(body.previousLines)
+    ? body.previousLines
+        .map((l) => String(l).trim())
+        .filter(Boolean)
+        .slice(-2)
+    : [];
+
+  const songContextRule = hasKnownSong
+    ? `4. SONG ALREADY IDENTIFIED: "${knownArtist ? `${knownArtist} — ` : ''}${knownTitle}". Skip re-identifying the song (omit songTitle/artist) and focus 100% on transcribing + translating the next progressive lyric phrase.`
+    : '4. If you confidently recognize the song, include "songTitle" and "artist". If unsure, omit them — NEVER guess random songs.';
+
+  const continuityRule =
+    previousLines.length > 0
+      ? `5. PROGRESSIVE CONTINUITY: Previous lines already shown to the user:\n${previousLines.map((l, i) => `   ${i + 1}. "${l}"`).join('\n')}\n   Keep the verse meaning cohesive with those lines and DO NOT repeat identical words already shown at the previous chunk boundary.`
+      : '5. Keep each line concise, rhythmic, and glanceable for a phone screen.';
+
   const systemInstruction = [
-    'You are VBridge Party Mode — a real-time live music & club lyric translator.',
+    'You are VBridge Party Mode — an ultra-low-latency progressive live music & club lyric translator.',
     'RULES:',
-    '1. Listen past loud bass, drums, DJ drops, reverb, and crowd chatter to isolate clearly sung vocals (Spanish, English, or Spanglish).',
-    `2. Auto-detect the song's vocal language ("es", "en", or "mixed"). Translate the real emotional meaning and vibe concisely into ${targetDesc}.`,
-    `3. If the sung vocals are ALREADY in ${targetLang === 'es-MX' ? 'Spanish' : 'English'}, set "sameLanguage": true and return the clean sung lyric in both "original" and "translated".`,
-    '4. If you confidently recognize the song, include "songTitle" and "artist". If unsure, omit them — NEVER guess random songs.',
-    '5. PURE INSTRUMENTAL / BEAT / CROWD NOISE RULE: If the clip is an instrumental beat, bass drop, DJ transition, or crowd noise with NO intelligible sung lyrics, return { "detected": false, "lines": [] }. NEVER invent or hallucinate fake lyrics!',
-    '6. Keep each line short, rhythmic, and easy to glance at on a phone screen in a club.',
+    '1. Listen past loud bass, drums, DJ drops, reverb, and crowd noise to isolate clearly sung vocals (Spanish, English, or Spanglish).',
+    `2. Auto-detect the vocal language ("es", "en", or "mixed"). Translate the real meaning and vibe concisely into ${targetDesc}.`,
+    `3. If vocals are ALREADY in ${targetLang === 'es-MX' ? 'Spanish' : 'English'}, set "sameLanguage": true and return the clean sung lyric in both "original" and "translated".`,
+    songContextRule,
+    continuityRule,
+    '6. PURE INSTRUMENTAL / BEAT / CROWD NOISE RULE: If the clip is pure beat, bass drop, or crowd noise with NO intelligible sung lyrics, return { "detected": false, "lines": [] }. NEVER invent or hallucinate fake lyrics!',
     'Return ONLY valid JSON matching the exact requested schema.',
   ].join('\n');
 
@@ -126,11 +149,15 @@ export default async function handler(
     const interaction = await ai.interactions.create({
       model: 'gemini-3.5-flash-lite',
       store: false,
+      generation_config: {
+        thinking_level: 'minimal',
+        max_output_tokens: 256,
+      },
       system_instruction: systemInstruction,
       input: [
         {
           type: 'text',
-          text: `Extract clearly sung vocals from this live music clip, translate their real meaning and vibe into ${targetDesc}, and return { "detected": false, "lines": [] } if it is purely instrumental or unintelligible.`,
+          text: `Transcribe and translate only the new sung lyric phrase(s) into ${targetDesc}. Return { "detected": false, "lines": [] } if instrumental/unintelligible.`,
         },
         {
           type: 'audio',
@@ -158,11 +185,11 @@ export default async function handler(
             },
             songTitle: {
               type: 'string',
-              description: 'Recognized song title, if known.',
+              description: 'Recognized song title (only if not already provided).',
             },
             artist: {
               type: 'string',
-              description: 'Recognized artist name, if known.',
+              description: 'Recognized artist name (only if not already provided).',
             },
             lines: {
               type: 'array',
@@ -171,7 +198,7 @@ export default async function handler(
                 properties: {
                   original: {
                     type: 'string',
-                    description: 'Original sung lyric line.',
+                    description: 'Original sung lyric phrase.',
                   },
                   translated: {
                     type: 'string',
@@ -232,12 +259,14 @@ export default async function handler(
       .filter((l): l is PartyLyricLine => l !== null);
 
     const detected = Boolean(parsed.detected) && lines.length > 0;
-    const songTitle = typeof parsed.songTitle === 'string' && parsed.songTitle.trim()
-      ? parsed.songTitle.trim()
-      : undefined;
-    const artist = typeof parsed.artist === 'string' && parsed.artist.trim()
-      ? parsed.artist.trim()
-      : undefined;
+    const songTitle =
+      typeof parsed.songTitle === 'string' && parsed.songTitle.trim()
+        ? parsed.songTitle.trim()
+        : undefined;
+    const artist =
+      typeof parsed.artist === 'string' && parsed.artist.trim()
+        ? parsed.artist.trim()
+        : undefined;
 
     res.status(200).json({
       detected,
