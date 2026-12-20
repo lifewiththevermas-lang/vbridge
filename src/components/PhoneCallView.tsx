@@ -40,10 +40,12 @@ interface QuickPhoneReply {
 
 const PHONE_GUIDE_STORAGE_KEY = 'vbridge_phone_guide_dismissed_v1';
 
-const CALL_INTRO_USTED =
+const CALL_INTRO_ES_USTED =
   'Hola, estoy usando una aplicación de traducción en tiempo real para comunicarme mejor con usted. Por favor hable con calma.';
-const CALL_INTRO_TU =
+const CALL_INTRO_ES_TU =
   'Hola, estoy usando una app de traducción en tiempo real para entenderte mejor. Habla con calma, por favor.';
+const CALL_INTRO_EN =
+  'Hello, I am using a real-time translation app to communicate clearly with you. Please speak calmly.';
 
 const QUICK_PHONE_REPLIES: QuickPhoneReply[] = [
   {
@@ -155,7 +157,7 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
   onUploadAudio,
   onOpenSettings,
 }) => {
-  const { t } = useLanguage();
+  const { lang: uiLang, t } = useLanguage();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const voiceNoteRecorderRef = useRef<MediaRecorder | null>(null);
   const voiceNoteStreamRef = useRef<MediaStream | null>(null);
@@ -177,8 +179,14 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
   const [introJustPlayed, setIntroJustPlayed] = useState(false);
 
   const handlePlayCallIntro = () => {
-    const introText = tone === 'formal' ? CALL_INTRO_USTED : CALL_INTRO_TU;
-    onSpeakSpanishReply(introText);
+    if (uiLang === 'es') {
+      // Spanish UI user calling an English speaker -> announce in English matching selected accent
+      onSpeakEnglishText(CALL_INTRO_EN);
+    } else {
+      // English UI user calling a Spanish speaker -> announce in Mexican Spanish (Tú | Usted)
+      const introText = tone === 'formal' ? CALL_INTRO_ES_USTED : CALL_INTRO_ES_TU;
+      onSpeakSpanishReply(introText);
+    }
     setIntroJustPlayed(true);
   };
 

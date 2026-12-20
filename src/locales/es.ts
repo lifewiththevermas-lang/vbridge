@@ -165,7 +165,7 @@ export const es: Translations = {
     translateSub: 'Llamante (ES → EN • Silencio)',
     answer: 'Responder',
     answerSub: 'Tú (EN → ES • Habla)',
-    playCallIntro: 'Aviso de traductor',
+    playCallIntro: 'Reproducir aviso',
     callIntroPlayed: 'Aviso reproducido',
     callDisclosure: 'Traducción con IA activa • Avisa que se está traduciendo la voz.',
     callDisclosureShort: 'IA activa • Avisa al llamante',

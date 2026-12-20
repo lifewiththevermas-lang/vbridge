@@ -180,7 +180,23 @@ export function App(): React.ReactElement {
 
   // Persistent user preferences & data
   const [settings, setSettings] = useState<AppSettings>(() => storageService.getSettings());
-  const [tone, setTone] = useState<MexicoTone>('casual'); // 'casual' = Tú | 'formal' = Usted
+  const [tone, setToneState] = useState<MexicoTone>(() => {
+    try {
+      const saved = window.localStorage.getItem('vbridge_tone_v1');
+      if (saved === 'formal' || saved === 'casual') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'casual';
+  }); // 'casual' = Tú | 'formal' = Usted
+  const setTone = useCallback((next: MexicoTone) => {
+    setToneState(next);
+    try {
+      window.localStorage.setItem('vbridge_tone_v1', next);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
   const [turns, setTurns] = useState<TranscriptTurn[]>(loadInitialHistory);
   const [glossary] = useState(() => storageService.getGlossary());
 
@@ -2121,38 +2137,51 @@ export function App(): React.ReactElement {
           })}
         </div>
 
-        {/* Right: Compact Tú | Usted + Mini Accent Dropdown */}
+        {/* Right: Context-Aware Tú | Usted + Mini Accent Dropdown (zero layout shift) */}
         <div className="flex items-center gap-1 min-w-0 shrink">
-          <div
-            role="group"
-            aria-label="Spanish register"
-            className="inline-flex items-center p-0.5 rounded-lg vb-subtle shrink-0 h-8"
-          >
-            <button
-              type="button"
-              onClick={() => setTone('casual')}
-              aria-pressed={tone === 'casual'}
-              className={`h-7 px-1.5 sm:px-2 rounded-md text-[10.5px] sm:text-[11px] font-bold cursor-pointer ${
-                tone === 'casual'
-                  ? 'bg-amber-500 text-slate-950'
-                  : 'vb-text-secondary hover:text-amber-300'
-              }`}
-            >
-              Tú
-            </button>
-            <button
-              type="button"
-              onClick={() => setTone('formal')}
-              aria-pressed={tone === 'formal'}
-              className={`h-7 px-2 rounded-md text-[11px] font-bold cursor-pointer ${
-                tone === 'formal'
-                  ? 'bg-amber-500 text-slate-950'
-                  : 'vb-text-secondary hover:text-amber-300'
-              }`}
-            >
-              Usted
-            </button>
-          </div>
+          {(() => {
+            const toneRelevant =
+              !(appMode === 'face_to_face' && scenario === 'party') &&
+              !(appMode === 'phone_call' && uiLang === 'es');
+            return (
+              <div
+                role="group"
+                aria-label="Spanish register"
+                aria-disabled={!toneRelevant}
+                data-tone-relevant={toneRelevant ? 'true' : 'false'}
+                className={`inline-flex items-center p-0.5 rounded-lg vb-subtle shrink-0 h-8 transition-opacity ${
+                  toneRelevant ? 'opacity-100' : 'opacity-30 pointer-events-none select-none'
+                }`}
+              >
+                <button
+                  type="button"
+                  disabled={!toneRelevant}
+                  onClick={() => setTone('casual')}
+                  aria-pressed={tone === 'casual'}
+                  className={`h-7 px-1.5 sm:px-2 rounded-md text-[10.5px] sm:text-[11px] font-bold cursor-pointer ${
+                    tone === 'casual'
+                      ? 'bg-amber-500 text-slate-950'
+                      : 'vb-text-secondary hover:text-amber-300'
+                  }`}
+                >
+                  Tú
+                </button>
+                <button
+                  type="button"
+                  disabled={!toneRelevant}
+                  onClick={() => setTone('formal')}
+                  aria-pressed={tone === 'formal'}
+                  className={`h-7 px-2 rounded-md text-[11px] font-bold cursor-pointer ${
+                    tone === 'formal'
+                      ? 'bg-amber-500 text-slate-950'
+                      : 'vb-text-secondary hover:text-amber-300'
+                  }`}
+                >
+                  Usted
+                </button>
+              </div>
+            );
+          })()}
 
           <CustomDropdown<EnglishAccent>
             value={settings.englishAccent}
