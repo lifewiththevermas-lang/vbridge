@@ -83,6 +83,7 @@ export type PhoneDirection = 'auto' | 'es_to_en' | 'en_to_es';
 interface PhoneCallViewProps {
   tone: MexicoTone;
   englishLocale: EnglishLocale;
+  onSelectOneToOnePreset: (preset: 'chat' | 'quick' | 'phone') => void;
   phoneDirection: PhoneDirection;
   onChangePhoneDirection: (dir: PhoneDirection) => void;
   voiceGenderPreference: VoiceGenderPreference;
@@ -121,6 +122,7 @@ interface PhoneCallViewProps {
 export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
   tone,
   englishLocale,
+  onSelectOneToOnePreset,
   voiceGenderPreference,
   onChangeVoiceGender,
   ttsRate,
@@ -354,6 +356,46 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
         aria-label="Live phone call transcript"
         className="flex-1 min-h-0 overflow-y-auto vb-card rounded-2xl border border-slate-700/70 p-3 space-y-2.5 shadow-xl w-full max-w-full min-w-0"
       >
+        {/* Symmetrical 1:1 Sub-Mode Pill: Chat | Quick | Phone */}
+        <div className="flex items-center justify-between gap-2 shrink-0 flex-nowrap overflow-hidden">
+          <div
+            role="group"
+            aria-label="1:1 conversation style"
+            className="inline-flex items-center p-0.5 rounded-full vb-subtle shrink-0 h-7"
+          >
+            <button
+              type="button"
+              aria-pressed={false}
+              onClick={() => onSelectOneToOnePreset('chat')}
+              className="h-6 px-2.5 rounded-full text-[10.5px] font-extrabold whitespace-nowrap cursor-pointer vb-text-secondary hover:text-teal-300"
+            >
+              {t.oneToOne.chat}
+            </button>
+            <button
+              type="button"
+              aria-pressed={false}
+              onClick={() => onSelectOneToOnePreset('quick')}
+              className="h-6 px-2.5 rounded-full text-[10.5px] font-extrabold whitespace-nowrap cursor-pointer vb-text-secondary hover:text-amber-300"
+            >
+              {t.oneToOne.quick}
+            </button>
+            <button
+              type="button"
+              aria-pressed={true}
+              onClick={() => onSelectOneToOnePreset('phone')}
+              className="h-6 px-2.5 rounded-full text-[10.5px] font-extrabold whitespace-nowrap cursor-pointer bg-indigo-500 text-white shadow-sm"
+            >
+              {t.oneToOne.phone}
+            </button>
+          </div>
+          {isTranslating && (
+            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-300 shrink-0">
+              <Loader2 className="w-3 h-3 animate-spin" />
+              {t.oneToOne.translatingDots}
+            </span>
+          )}
+        </div>
+
         {/* Crisp 3-Step First-Time Guide (Empty state or reopened via `?`) */}
         {showGuideCard && (
           <div

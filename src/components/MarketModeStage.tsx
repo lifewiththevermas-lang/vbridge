@@ -30,7 +30,7 @@ interface MarketModeStageProps {
   cardFlipped: boolean;
   trimmedLiveSpeech: string;
   isTranslating: boolean;
-  onSelectPreset: (preset: 'chat' | 'quick') => void;
+  onSelectPreset: (preset: 'chat' | 'quick' | 'phone') => void;
   onTranslateLiveNow: () => void;
   onToggleFlip: () => void;
   onSpeakLoud: () => void;
@@ -67,7 +67,7 @@ export const MarketModeStage: React.FC<MarketModeStageProps> = ({
         status === 'translating' ? 'vb-shimmer' : ''
       } ${cardFlipped ? 'rotate-180' : ''}`}
     >
-      {/* Top 1-line Chat | Market preset pill + noise-filter status */}
+      {/* Top 1-line Chat | Quick | Phone preset pill + noise-filter status */}
       <div className="flex items-center justify-between gap-2 shrink-0 flex-nowrap overflow-hidden">
         <div
           role="group"
@@ -88,7 +88,15 @@ export const MarketModeStage: React.FC<MarketModeStageProps> = ({
             onClick={() => onSelectPreset('quick')}
             className="h-6 px-2.5 rounded-full text-[10.5px] font-extrabold whitespace-nowrap cursor-pointer bg-amber-500 text-slate-950 shadow-sm"
           >
-            {t.oneToOne.market}
+            {t.oneToOne.quick}
+          </button>
+          <button
+            type="button"
+            aria-pressed={false}
+            onClick={() => onSelectPreset('phone')}
+            className="h-6 px-2.5 rounded-full text-[10.5px] font-extrabold whitespace-nowrap cursor-pointer vb-text-secondary hover:text-indigo-300"
+          >
+            {t.oneToOne.phone}
           </button>
         </div>
         <span className="text-[10px] vb-text-muted truncate tabular-nums">

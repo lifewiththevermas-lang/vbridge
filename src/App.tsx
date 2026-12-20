@@ -14,7 +14,6 @@ import {
   MicOff,
   Moon,
   Music,
-  PhoneCall,
   QrCode,
   RotateCw,
   Send,
@@ -754,6 +753,8 @@ export function App(): React.ReactElement {
             callerPauseTimerRef.current = null;
           }
 
+          // Complete-phrase capture: generous 3.0s real end-of-turn silence for incoming caller
+          // (never cuts off on brief breaths; Answer waits explicitly for "Done • Send Reply")
           if (cur.autoTranslateCaller && bufferSpeakerRef.current === 'local') {
             callerPauseTimerRef.current = setTimeout(() => {
               callerPauseTimerRef.current = null;
@@ -771,7 +772,7 @@ export function App(): React.ReactElement {
                 detectedVoiceGender: detectedGenderRef.current,
                 skipAutoSpeak: true,
               });
-            }, 1500);
+            }, 3000);
           }
           return;
         }
@@ -918,9 +919,14 @@ export function App(): React.ReactElement {
     setStatus('idle');
   };
 
-  const handleTogglePhoneMode = () => {
-    resetActiveCapture();
-    setAppMode((prev) => (prev === 'phone_call' ? 'face_to_face' : 'phone_call'));
+  const handleSelectOneToOnePreset = (preset: 'chat' | 'quick' | 'phone') => {
+    if (preset === 'phone') {
+      if (appMode === 'phone_call') return;
+      resetActiveCapture();
+      setAppMode('phone_call');
+      return;
+    }
+    handleSelectScenario(preset === 'quick' ? 'market' : 'one_to_one');
   };
 
   const handleSelectScenario = (nextScenario: ScenarioMode) => {
@@ -1415,9 +1421,21 @@ export function App(): React.ReactElement {
         clearTimeout(callerPauseTimerRef.current);
         callerPauseTimerRef.current = null;
       }
-      commitPendingInterim();
+      const combined = `${committedBufferRef.current} ${interimTextRef.current}`
+        .replace(/\s+/g, ' ')
+        .trim();
+      const capturedGender = detectedGenderRef.current;
       audioPipelineRef.current?.stop();
       setActiveSpeaker(null);
+      clearSpeechBuffer();
+      if (combined) {
+        void executeTranslation(combined, {
+          speakerOverride: 'local',
+          autoDetect: false,
+          detectedVoiceGender: capturedGender,
+          skipAutoSpeak: true,
+        });
+      }
       return;
     }
     setNotice(null);
@@ -1428,6 +1446,10 @@ export function App(): React.ReactElement {
     ttsService.stop();
     audioPipelineRef.current?.stop();
     setPhoneDirection('es_to_en');
+    committedBufferRef.current = '';
+    interimTextRef.current = '';
+    setCommittedBuffer('');
+    setInterimText('');
     bufferSpeakerRef.current = 'local';
     setBufferSpeaker('local');
     setActiveSpeaker('local');
@@ -1969,22 +1991,6 @@ export function App(): React.ReactElement {
 
           <button
             type="button"
-            onClick={handleTogglePhoneMode}
-            aria-pressed={appMode === 'phone_call'}
-            aria-label={t.app.togglePhoneAria}
-            title={appMode === 'phone_call' ? t.app.exitPhoneTitle : t.app.enterPhoneTitle}
-            className={`h-9 px-2 sm:px-2.5 rounded-xl inline-flex items-center gap-1.5 text-xs font-bold border cursor-pointer ${
-              appMode === 'phone_call'
-                ? 'bg-amber-500 text-slate-950 border-amber-400 shadow-sm'
-                : 'vb-card vb-text-secondary hover:border-amber-400/60'
-            }`}
-          >
-            <PhoneCall className="w-4 h-4 shrink-0" />
-            <span className="hidden sm:inline">{t.app.phone}</span>
-          </button>
-
-          <button
-            type="button"
             onClick={() => setInstallModalOpen(true)}
             aria-label={t.app.installShareAria}
             title={t.app.installShareTitle}
@@ -2039,10 +2045,11 @@ export function App(): React.ReactElement {
             ] as const
           ).map((item) => {
             const active =
-              appMode === 'face_to_face' &&
-              (item.id === 'one_to_one'
-                ? scenario === 'one_to_one' || scenario === 'market'
-                : scenario === item.id);
+              item.id === 'one_to_one'
+                ? appMode === 'phone_call' ||
+                  (appMode === 'face_to_face' &&
+                    (scenario === 'one_to_one' || scenario === 'market'))
+                : appMode === 'face_to_face' && scenario === item.id;
             return (
               <button
                 key={item.id}
@@ -2171,6 +2178,7 @@ export function App(): React.ReactElement {
             <PhoneCallView
               tone={tone}
               englishLocale={resolvedEnglishLocale}
+              onSelectOneToOnePreset={handleSelectOneToOnePreset}
               phoneDirection={phoneDirection}
               onChangePhoneDirection={(next) => {
                 if (audioPipelineRef.current?.isRunning()) {
@@ -2278,9 +2286,7 @@ export function App(): React.ReactElement {
             cardFlipped={cardFlipped}
             trimmedLiveSpeech={fullBufferedText.length >= 3 ? fullBufferedText : ''}
             isTranslating={isTranslating}
-            onSelectPreset={(preset) =>
-              handleSelectScenario(preset === 'quick' ? 'market' : 'one_to_one')
-            }
+            onSelectPreset={handleSelectOneToOnePreset}
             onTranslateLiveNow={() => void handleTranslateBufferNow()}
             onToggleFlip={() => setCardFlipped((f) => !f)}
             onSpeakLoud={() => {
@@ -2394,7 +2400,7 @@ export function App(): React.ReactElement {
             {/* Single compact header row: Chat | Quick preset pill + live status badges */}
             <div className="flex items-center justify-between gap-1.5 shrink-0 flex-nowrap overflow-hidden">
               <div className="flex items-center gap-1.5 min-w-0 flex-nowrap overflow-hidden">
-                {/* Symmetrical 2-way preset pill: Chat (default) | Market */}
+                {/* Symmetrical 3-way preset pill: Chat | Quick | Phone */}
                 <div
                   role="group"
                   aria-label="1:1 conversation style"
@@ -2403,7 +2409,7 @@ export function App(): React.ReactElement {
                   <button
                     type="button"
                     aria-pressed={true}
-                    onClick={() => handleSelectScenario('one_to_one')}
+                    onClick={() => handleSelectOneToOnePreset('chat')}
                     className="h-6 px-2.5 rounded-full text-[10.5px] font-extrabold whitespace-nowrap cursor-pointer bg-teal-500 text-slate-950 shadow-sm"
                   >
                     {t.oneToOne.chat}
@@ -2411,15 +2417,25 @@ export function App(): React.ReactElement {
                   <button
                     type="button"
                     aria-pressed={false}
-                    onClick={() => handleSelectScenario('market')}
+                    onClick={() => handleSelectOneToOnePreset('quick')}
                     className="h-6 px-2.5 rounded-full text-[10.5px] font-extrabold whitespace-nowrap cursor-pointer vb-text-secondary hover:text-amber-300"
                   >
-                    {t.oneToOne.market}
+                    {t.oneToOne.quick}
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={false}
+                    onClick={() => handleSelectOneToOnePreset('phone')}
+                    className="h-6 px-2.5 rounded-full text-[10.5px] font-extrabold whitespace-nowrap cursor-pointer vb-text-secondary hover:text-indigo-300"
+                  >
+                    {t.oneToOne.phone}
                   </button>
                 </div>
 
                 <span
-                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider shrink-0 tabular-nums ${
+                  className={`${
+                    status === 'idle' && latestTurn ? 'hidden sm:inline-flex' : 'inline-flex'
+                  } items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider shrink-0 tabular-nums ${
                     status === 'listening'
                       ? 'bg-teal-500/20 text-teal-300 border-teal-400/50'
                       : status === 'translating'
@@ -2457,7 +2473,7 @@ export function App(): React.ReactElement {
 
                 {latestTurn && (
                   <span
-                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold shrink-0 tabular-nums ${
+                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold min-w-0 truncate tabular-nums ${
                       latestTurn.adapter === 'gemini'
                         ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50'
                         : latestTurn.adapter === 'free_api'
