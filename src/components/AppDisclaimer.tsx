@@ -11,6 +11,14 @@ export const AppDisclaimer: React.FC<AppDisclaimerProps> = ({
   onOpenAdmin,
   hideAdminLink = false,
 }) => {
+  const isEnrolledAdminDevice = (() => {
+    try {
+      return window.localStorage.getItem('vbridge_admin_device') === 'true';
+    } catch {
+      return false;
+    }
+  })();
+
   return (
     <footer className="mt-8 border-t border-slate-700/40 pt-4 vb-safe-bottom">
       <div className="max-w-4xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
@@ -21,7 +29,7 @@ export const AppDisclaimer: React.FC<AppDisclaimerProps> = ({
 
         <div className="flex flex-wrap items-center justify-center gap-2 shrink-0">
           <SumSanBadge variant="compact" />
-          {!hideAdminLink && (
+          {!hideAdminLink && isEnrolledAdminDevice && (
             <button
               type="button"
               onClick={() => {

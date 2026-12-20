@@ -1,16 +1,11 @@
 import { GoogleGenAI } from '@google/genai';
-
-interface VercelRequestLike {
-  method?: string;
-  body?: unknown;
-}
-
-interface VercelResponseLike {
-  status(code: number): VercelResponseLike;
-  json(body: unknown): void;
-  setHeader(name: string, value: string): void;
-  end(): void;
-}
+import {
+  MAX_AUDIO_BASE64_CHARS,
+  VercelRequestLike,
+  VercelResponseLike,
+  enforceApiSecurity,
+  sanitizeOutputText,
+} from './_security.js';
 
 interface EnrolledSpeakerPayload {
   speakerId?: string;
@@ -41,7 +36,7 @@ export interface DiarizedTurn {
   unclear: boolean;
 }
 
-const MAX_BASE64_LENGTH = 14 * 1024 * 1024;
+const MAX_BASE64_LENGTH = MAX_AUDIO_BASE64_CHARS;
 const MIN_BASE64_LENGTH = 350;
 const MAX_INLINE_AUDIO_REFS = 7; // Support full audio refs for up to 7-speaker tables
 const MAX_TOTAL_REF_BASE64_BYTES = 2.6 * 1024 * 1024;
@@ -96,25 +91,14 @@ export default async function handler(
   req: VercelRequestLike,
   res: VercelResponseLike
 ): Promise<void> {
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-store');
-
-  if (req.method === 'OPTIONS') {
-    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-    res.status(204).end();
-    return;
-  }
-
-  if (req.method !== 'POST') {
-    res.status(405).json({ error: 'Method not allowed. Use POST.' });
+  if (!enforceApiSecurity(req, res, { routeName: 'group-diarize', maxRequestsPerMin: 40 })) {
     return;
   }
 
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     res.status(503).json({
-      error: 'Server diarization service is not configured (missing GEMINI_API_KEY).',
+      error: 'Translation unavailable, please try again.',
       code: 'server_unconfigured',
     });
     return;
@@ -335,14 +319,16 @@ export default async function handler(
       .map((item, idx): DiarizedTurn | null => {
         if (!item || typeof item !== 'object') return null;
         const t = item as Record<string, unknown>;
-        const originalText = String(t.originalText ?? '').trim();
-        const translatedText = String(t.translatedText ?? '').trim();
+        const originalText = sanitizeOutputText(String(t.originalText ?? ''), 1200);
+        const translatedText = sanitizeOutputText(String(t.translatedText ?? ''), 1200);
         if (!originalText && !translatedText) return null;
 
-        const speakerId = String(t.speakerId ?? `GUEST_${idx + 1}`).trim() || `GUEST_${idx + 1}`;
+        const speakerId =
+          sanitizeOutputText(String(t.speakerId ?? `GUEST_${idx + 1}`), 48) || `GUEST_${idx + 1}`;
         const speakerLabel =
-          String(t.speakerLabel ?? `Guest ${idx + 1}`).trim() || `Guest ${idx + 1}`;
-        const language = String(t.language ?? 'es-MX').trim() || 'es-MX';
+          sanitizeOutputText(String(t.speakerLabel ?? `Guest ${idx + 1}`), 48) ||
+          `Guest ${idx + 1}`;
+        const language = sanitizeOutputText(String(t.language ?? 'es-MX'), 16) || 'es-MX';
         const overlap = Boolean(t.overlap);
         const unclear = Boolean(t.unclear);
 
@@ -359,8 +345,7 @@ export default async function handler(
       .filter((t): t is DiarizedTurn => t !== null);
 
     res.status(200).json({ turns: normalizedTurns, latencyMs });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Group diarization request failed.';
-    res.status(502).json({ error: message });
+  } catch {
+    res.status(502).json({ error: 'Translation unavailable, please try again.' });
   }
 }

@@ -1,16 +1,11 @@
 import { GoogleGenAI } from '@google/genai';
-
-interface VercelRequestLike {
-  method?: string;
-  body?: unknown;
-}
-
-interface VercelResponseLike {
-  status(code: number): VercelResponseLike;
-  json(body: unknown): void;
-  setHeader(name: string, value: string): void;
-  end(): void;
-}
+import {
+  MAX_AUDIO_BASE64_CHARS,
+  VercelRequestLike,
+  VercelResponseLike,
+  enforceApiSecurity,
+  sanitizeOutputText,
+} from './_security.js';
 
 interface EnrollSpeakerBody {
   audioBase64?: string;
@@ -18,7 +13,7 @@ interface EnrollSpeakerBody {
   existingNames?: string[];
 }
 
-const MAX_BASE64_LENGTH = 6 * 1024 * 1024;
+const MAX_BASE64_LENGTH = Math.min(6 * 1024 * 1024, MAX_AUDIO_BASE64_CHARS);
 const MIN_BASE64_LENGTH = 350;
 
 function parseBody(raw: unknown): EnrollSpeakerBody {
@@ -69,25 +64,14 @@ export default async function handler(
   req: VercelRequestLike,
   res: VercelResponseLike
 ): Promise<void> {
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-store');
-
-  if (req.method === 'OPTIONS') {
-    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-    res.status(204).end();
-    return;
-  }
-
-  if (req.method !== 'POST') {
-    res.status(405).json({ error: 'Method not allowed. Use POST.' });
+  if (!enforceApiSecurity(req, res, { routeName: 'enroll-speaker', maxRequestsPerMin: 20 })) {
     return;
   }
 
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     res.status(503).json({
-      error: 'Server speaker enrollment is not configured (missing GEMINI_API_KEY).',
+      error: 'Translation unavailable, please try again.',
       code: 'server_unconfigured',
     });
     return;
@@ -174,7 +158,7 @@ export default async function handler(
 
     const parsed = JSON.parse(jsonCandidate) as { name?: string; voiceProfile?: string };
     const baseName =
-      (parsed.name ?? '').trim().slice(0, 28) || `Speaker ${existingNames.length + 1}`;
+      sanitizeOutputText(parsed.name ?? '', 28) || `Speaker ${existingNames.length + 1}`;
     const existingLower = new Set(existingNames.map((n) => n.toLowerCase()));
     let extractedName = baseName;
     if (existingLower.has(extractedName.toLowerCase())) {
@@ -185,7 +169,7 @@ export default async function handler(
       extractedName = `${baseName} (${suffix})`;
     }
     const voiceProfile =
-      (parsed.voiceProfile ?? '').trim().slice(0, 240) ||
+      sanitizeOutputText(parsed.voiceProfile ?? '', 240) ||
       'Natural conversational voice sample.';
 
     res.status(200).json({
@@ -194,8 +178,7 @@ export default async function handler(
       voiceProfile,
       latencyMs,
     });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Speaker enrollment failed.';
-    res.status(502).json({ error: message });
+  } catch {
+    res.status(502).json({ error: 'Translation unavailable, please try again.' });
   }
 }

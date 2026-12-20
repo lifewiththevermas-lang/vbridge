@@ -10,6 +10,7 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Lock,
   LogOut,
   RefreshCw,
   Shield,
@@ -36,8 +37,12 @@ import { storageService } from '../services/storageService';
 import { CustomDropdown, DropdownOption } from './CustomDropdown';
 import { AppDisclaimer } from './AppDisclaimer';
 
+export const ADMIN_DEVICE_FLAG_KEY = 'vbridge_admin_device';
+
 interface AdminConsoleProps {
   onExit: () => void;
+  onDeviceEnrolled?: () => void;
+  onDeviceRevoked?: () => void;
 }
 
 type AdminTab = 'overview' | 'users' | 'security' | 'system';
@@ -48,7 +53,11 @@ const ACCENT_OPTIONS: DropdownOption<EnglishAccent>[] = ENGLISH_ACCENT_OPTIONS.m
   badge: o.badge,
 }));
 
-export const AdminConsole: React.FC<AdminConsoleProps> = ({ onExit }) => {
+export const AdminConsole: React.FC<AdminConsoleProps> = ({
+  onExit,
+  onDeviceEnrolled,
+  onDeviceRevoked,
+}) => {
   const [adminSession, setAdminSession] = useState(() => authService.getAdminSession());
   const [adminState, setAdminState] = useState<AdminState | null>(null);
   const [tab, setTab] = useState<AdminTab>('overview');
@@ -114,15 +123,91 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onExit }) => {
     return () => clearInterval(t);
   }, [lockoutSec]);
 
+  const enrollThisDevice = () => {
+    try {
+      window.localStorage.setItem(ADMIN_DEVICE_FLAG_KEY, 'true');
+    } catch {
+      // ignore storage errors
+    }
+    onDeviceEnrolled?.();
+  };
+
+  const handleRevokeThisDevice = async () => {
+    try {
+      await fetch('/api/admin-auth', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'revoke' }),
+      });
+    } catch {
+      // ignore network error during revoke
+    }
+    try {
+      window.localStorage.removeItem(ADMIN_DEVICE_FLAG_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    authService.logoutAdmin();
+    setAdminSession(null);
+    onDeviceRevoked?.();
+    onExit();
+  };
+
   const handleAdminLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
+
+    // 1. Verify against server-side /api/admin-auth (process.env.ADMIN_PASSCODE + HttpOnly cookie)
+    try {
+      const resp = await fetch('/api/admin-auth', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'login', passcode: password }),
+      });
+
+      if (resp.ok) {
+        const data = (await resp.json().catch(() => ({}))) as { authenticated?: boolean };
+        if (data.authenticated) {
+          enrollThisDevice();
+          const ensuredState = await authService.ensureMasterAdmin();
+          const serverSession = {
+            username: MASTER_ADMIN_USERNAME,
+            token: 'server-httponly',
+            createdAt: Date.now(),
+          };
+          try {
+            window.localStorage.setItem(
+              'vozbridge_admin_session_v1',
+              JSON.stringify(serverSession)
+            );
+          } catch {
+            // ignore
+          }
+          setAdminSession(serverSession);
+          setAdminState(ensuredState);
+          setPassword('');
+          refreshData();
+          return;
+        }
+      } else if (resp.status === 401 || resp.status === 429 || resp.status === 403) {
+        const errData = (await resp.json().catch(() => ({}))) as { error?: string };
+        setLoginError(errData.error || 'Invalid admin passcode.');
+        return;
+      }
+      // 404 / 503 (local Vite preview without Vercel API runtime) falls through to local admin auth
+    } catch {
+      // Local static preview fallback
+    }
+
     const res = await authService.signInAdmin(username, password);
     if (!res.ok) {
       setLoginError(res.error);
       setLockoutSec(authService.getAdminLockoutRemainingSec());
       return;
     }
+    enrollThisDevice();
     setAdminSession(res.session);
     setAdminState(res.state);
     setPassword('');
@@ -472,7 +557,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onExit }) => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={onExit}
@@ -480,6 +565,15 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({ onExit }) => {
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               App
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleRevokeThisDevice()}
+              title="Remove Admin shortcut and revoke server session cookie from this device"
+              className="min-h-[40px] rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200 px-3 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              Lock / Revoke This Device
             </button>
             <button
               type="button"

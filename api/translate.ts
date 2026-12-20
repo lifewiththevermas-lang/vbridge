@@ -1,16 +1,11 @@
 import { GoogleGenAI } from '@google/genai';
-
-interface VercelRequestLike {
-  method?: string;
-  body?: unknown;
-}
-
-interface VercelResponseLike {
-  status(code: number): VercelResponseLike;
-  json(payload: unknown): void;
-  setHeader(name: string, value: string): void;
-  end(): void;
-}
+import {
+  MAX_TEXT_CHARS,
+  VercelRequestLike,
+  VercelResponseLike,
+  enforceApiSecurity,
+  sanitizeOutputText,
+} from './_security.js';
 
 interface TranslateBody {
   text?: string;
@@ -24,7 +19,7 @@ interface TranslateBody {
   glossaryTerms?: Array<{ term: string; notes?: string }>;
 }
 
-const MAX_TEXT_LENGTH = 5000;
+const MAX_TEXT_LENGTH = MAX_TEXT_CHARS;
 
 function accentDisplayName(locale: string): string {
   switch (locale) {
@@ -57,23 +52,14 @@ export default async function handler(
   req: VercelRequestLike,
   res: VercelResponseLike
 ): Promise<void> {
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-store');
-
-  if (req.method === 'OPTIONS') {
-    res.status(204).end();
-    return;
-  }
-
-  if (req.method !== 'POST') {
-    res.status(405).json({ error: 'Method not allowed. Use POST /api/translate.' });
+  if (!enforceApiSecurity(req, res, { routeName: 'translate', maxRequestsPerMin: 60 })) {
     return;
   }
 
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     res.status(503).json({
-      error: 'Server translation service is not configured (missing GEMINI_API_KEY).',
+      error: 'Translation unavailable, please try again.',
       code: 'server_unconfigured',
     });
     return;
@@ -225,17 +211,17 @@ export default async function handler(
         detectedSourceLocale?: string;
         resolvedTargetLocale?: string;
       };
-      translatedText = (parsed.translatedText ?? parsed.translation ?? '').trim();
+      translatedText = sanitizeOutputText(parsed.translatedText ?? parsed.translation ?? '');
       if (parsed.detectedTone) detectedTone = parsed.detectedTone;
-      if (typeof parsed.altPhrase === 'string') altPhrase = parsed.altPhrase.trim();
+      if (typeof parsed.altPhrase === 'string') altPhrase = sanitizeOutputText(parsed.altPhrase, 600);
       if (parsed.detectedSourceLocale) detectedSourceLocale = parsed.detectedSourceLocale;
       if (parsed.resolvedTargetLocale) resolvedTargetLocale = parsed.resolvedTargetLocale;
     } catch {
-      translatedText = rawText;
+      translatedText = sanitizeOutputText(rawText);
     }
 
     if (!translatedText) {
-      res.status(502).json({ error: 'Could not extract translatedText from Gemini output.' });
+      res.status(502).json({ error: 'Translation unavailable, please try again.' });
       return;
     }
 
@@ -247,8 +233,7 @@ export default async function handler(
       resolvedTargetLocale,
       latencyMs: Math.max(1, Date.now() - started),
     });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Server translation failed.';
-    res.status(502).json({ error: message });
+  } catch {
+    res.status(502).json({ error: 'Translation unavailable, please try again.' });
   }
 }

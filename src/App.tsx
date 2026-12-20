@@ -63,7 +63,7 @@ import { resolveEffectiveGender, ttsService } from './services/ttsService';
 import { CustomDropdown, DropdownOption } from './components/CustomDropdown';
 import { PhoneCallView } from './components/PhoneCallView';
 import { AuthScreen } from './components/AuthScreen';
-import { AdminConsole } from './components/AdminConsole';
+import { ADMIN_DEVICE_FLAG_KEY, AdminConsole } from './components/AdminConsole';
 import { AccountSecurityPanel } from './components/AccountSecurityPanel';
 import { GroupModeStage, GroupSubMode } from './components/GroupModeStage';
 import { MarketModeStage, MarketQuickPill } from './components/MarketModeStage';
@@ -136,7 +136,12 @@ function checkIsAdminRoute(): boolean {
   if (typeof window === 'undefined') return false;
   const hash = window.location.hash.toLowerCase();
   const params = new URLSearchParams(window.location.search);
-  return hash === '#admin' || hash.startsWith('#admin/') || params.get('portal') === 'admin';
+  return (
+    hash === '#admin' ||
+    hash.startsWith('#admin/') ||
+    params.get('portal') === 'admin' ||
+    params.get('admin') === '1'
+  );
 }
 
 export function App(): React.ReactElement {
@@ -164,6 +169,14 @@ export function App(): React.ReactElement {
   const [isMasterAdmin, setIsMasterAdmin] = useState<boolean>(
     () => authService.getAdminSession()?.username === MASTER_ADMIN_USERNAME
   );
+  const [adminDeviceEnrolled, setAdminDeviceEnrolled] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(ADMIN_DEVICE_FLAG_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const logoTapTimestampsRef = useRef<number[]>([]);
   const [accessUnlocked, setAccessUnlocked] = useState<boolean>(isAccessCodeUnlocked);
   const [adminAccessDraft, setAdminAccessDraft] = useState<string>(getAdminAccessCode);
   const [installModalOpen, setInstallModalOpen] = useState(false);
@@ -1874,8 +1887,45 @@ export function App(): React.ReactElement {
     setIsAdminRoute(true);
   };
 
+  // Hidden 5-quick-tap gesture on VBridge logo to open Admin enrollment without exposing any visible link
+  const handleLogoTap = () => {
+    const now = Date.now();
+    const recent = logoTapTimestampsRef.current.filter((ts) => now - ts < 2200);
+    recent.push(now);
+    logoTapTimestampsRef.current = recent;
+    if (recent.length >= 5) {
+      logoTapTimestampsRef.current = [];
+      handleOpenAdmin();
+    }
+  };
+
+  // Strict mic & audio hygiene: stop all MediaStream tracks cleanly on pagehide / hidden tab (iOS/Android safety)
+  useEffect(() => {
+    const handlePageHide = () => {
+      audioPipelineRef.current?.stop();
+      groupRecorderRef.current?.stop();
+      partyRecorderRef.current?.stop();
+      partySessionAbortRef.current?.abort();
+      ttsService.stop();
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        handlePageHide();
+      }
+    };
+    window.addEventListener('pagehide', handlePageHide);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('pagehide', handlePageHide);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, []);
+
   const handleExitAdmin = () => {
-    if (window.location.search.includes('portal=admin')) {
+    if (
+      window.location.search.includes('portal=admin') ||
+      window.location.search.includes('admin=1')
+    ) {
       window.history.replaceState(null, '', window.location.pathname);
     }
     if (window.location.hash) {
@@ -1884,6 +1934,11 @@ export function App(): React.ReactElement {
     setIsAdminRoute(false);
     setCurrentUser(authService.getCurrentUser());
     setIsMasterAdmin(authService.getAdminSession()?.username === MASTER_ADMIN_USERNAME);
+    try {
+      setAdminDeviceEnrolled(window.localStorage.getItem(ADMIN_DEVICE_FLAG_KEY) === 'true');
+    } catch {
+      setAdminDeviceEnrolled(false);
+    }
   };
 
   const handleAuthenticated = (user: AuthUser) => {
@@ -1967,7 +2022,16 @@ export function App(): React.ReactElement {
 
   // Route Guards
   if (isAdminRoute) {
-    return <AdminConsole onExit={handleExitAdmin} />;
+    return (
+      <AdminConsole
+        onExit={handleExitAdmin}
+        onDeviceEnrolled={() => setAdminDeviceEnrolled(true)}
+        onDeviceRevoked={() => {
+          setAdminDeviceEnrolled(false);
+          setIsMasterAdmin(false);
+        }}
+      />
+    );
   }
 
   if (!accessUnlocked && !isMasterAdmin) {
@@ -2001,7 +2065,10 @@ export function App(): React.ReactElement {
           ROW 1: ULTRA-COMPACT HEADER (h-10)
          ================================================================= */}
       <header className="h-10 shrink-0 flex items-center justify-between gap-1.5 min-w-0">
-        <div className="flex items-center gap-1.5 min-w-0">
+        <div
+          className="flex items-center gap-1.5 min-w-0 select-none"
+          onClick={handleLogoTap}
+        >
           <img src="/icon.svg" alt="" className="w-7 h-7 rounded-lg shrink-0" />
           <h1 className="text-base font-extrabold tracking-tight truncate leading-none">
             VBridge
@@ -2983,14 +3050,16 @@ export function App(): React.ReactElement {
          ================================================================= */}
       <footer className="shrink-0 w-full max-w-full min-w-0 overflow-hidden flex items-center justify-center gap-1.5 text-[9.5px] sm:text-[10px] vb-text-muted leading-none py-0.5">
         <span className="truncate text-center">{t.app.footerDisclaimer}</span>
-        <button
-          type="button"
-          onClick={handleOpenAdmin}
-          className="shrink-0 hover:text-teal-400 cursor-pointer"
-          aria-label="Open admin console"
-        >
-          Admin
-        </button>
+        {adminDeviceEnrolled && (
+          <button
+            type="button"
+            onClick={handleOpenAdmin}
+            className="shrink-0 hover:text-teal-400 cursor-pointer"
+            aria-label="Open admin console"
+          >
+            Admin
+          </button>
+        )}
       </footer>
 
       {/* FLOATING NON-BLOCKING PWA UPDATE PILL (centered in header gap, clear of all controls) */}

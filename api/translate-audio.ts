@@ -1,16 +1,11 @@
 import { GoogleGenAI } from '@google/genai';
-
-interface VercelRequestLike {
-  method?: string;
-  body?: unknown;
-}
-
-interface VercelResponseLike {
-  status(code: number): VercelResponseLike;
-  json(body: unknown): void;
-  setHeader(name: string, value: string): void;
-  end(): void;
-}
+import {
+  MAX_AUDIO_BASE64_CHARS,
+  VercelRequestLike,
+  VercelResponseLike,
+  enforceApiSecurity,
+  sanitizeOutputText,
+} from './_security.js';
 
 interface TranslateAudioBody {
   audioBase64?: string;
@@ -19,7 +14,7 @@ interface TranslateAudioBody {
   tone?: 'casual' | 'formal' | 'direct';
 }
 
-const MAX_BASE64_LENGTH = 18 * 1024 * 1024;
+const MAX_BASE64_LENGTH = MAX_AUDIO_BASE64_CHARS;
 const MIN_BASE64_LENGTH = 350;
 
 function parseBody(raw: unknown): TranslateAudioBody {
@@ -61,25 +56,14 @@ export default async function handler(
   req: VercelRequestLike,
   res: VercelResponseLike
 ): Promise<void> {
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-store');
-
-  if (req.method === 'OPTIONS') {
-    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-    res.status(204).end();
-    return;
-  }
-
-  if (req.method !== 'POST') {
-    res.status(405).json({ error: 'Method not allowed. Use POST.' });
+  if (!enforceApiSecurity(req, res, { routeName: 'translate-audio', maxRequestsPerMin: 30 })) {
     return;
   }
 
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     res.status(503).json({
-      error: 'Server audio translation is not configured (missing GEMINI_API_KEY).',
+      error: 'Translation unavailable, please try again.',
       code: 'server_unconfigured',
     });
     return;
@@ -175,10 +159,13 @@ export default async function handler(
       detectedVoiceGender?: 'male' | 'female' | 'unknown';
     };
 
-    const transcript = (parsed.transcript ?? '').trim();
-    const translatedText = (parsed.translatedText ?? parsed.translation ?? '').trim();
+    const transcript = sanitizeOutputText(parsed.transcript ?? '');
+    const translatedText = sanitizeOutputText(parsed.translatedText ?? parsed.translation ?? '');
     const suggestedReplies = Array.isArray(parsed.suggestedReplies)
-      ? parsed.suggestedReplies.map((r) => String(r).trim()).filter(Boolean).slice(0, 2)
+      ? parsed.suggestedReplies
+          .map((r) => sanitizeOutputText(String(r), 240))
+          .filter(Boolean)
+          .slice(0, 2)
       : [];
 
     res.status(200).json({
@@ -188,8 +175,7 @@ export default async function handler(
       detectedVoiceGender: parsed.detectedVoiceGender ?? 'unknown',
       latencyMs,
     });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Audio translation failed.';
-    res.status(502).json({ error: message });
+  } catch {
+    res.status(502).json({ error: 'Translation unavailable, please try again.' });
   }
 }

@@ -1,16 +1,11 @@
 import { GoogleGenAI } from '@google/genai';
-
-interface VercelRequestLike {
-  method?: string;
-  body?: unknown;
-}
-
-interface VercelResponseLike {
-  status(code: number): VercelResponseLike;
-  json(body: unknown): void;
-  setHeader(name: string, value: string): void;
-  end(): void;
-}
+import {
+  MAX_AUDIO_BASE64_CHARS,
+  VercelRequestLike,
+  VercelResponseLike,
+  enforceApiSecurity,
+  sanitizeOutputText,
+} from './_security.js';
 
 interface PartyLyricsBody {
   audioBase64?: string;
@@ -25,7 +20,7 @@ export interface PartyLyricLine {
   translated: string;
 }
 
-const MAX_BASE64_LENGTH = 14 * 1024 * 1024;
+const MAX_BASE64_LENGTH = MAX_AUDIO_BASE64_CHARS;
 const MIN_BASE64_LENGTH = 350;
 
 function parseBody(raw: unknown): PartyLyricsBody {
@@ -65,25 +60,14 @@ export default async function handler(
   req: VercelRequestLike,
   res: VercelResponseLike
 ): Promise<void> {
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-store');
-
-  if (req.method === 'OPTIONS') {
-    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-    res.status(204).end();
-    return;
-  }
-
-  if (req.method !== 'POST') {
-    res.status(405).json({ error: 'Method not allowed. Use POST.' });
+  if (!enforceApiSecurity(req, res, { routeName: 'party-lyrics', maxRequestsPerMin: 40 })) {
     return;
   }
 
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     res.status(503).json({
-      error: 'Server lyric translation service is not configured (missing GEMINI_API_KEY).',
+      error: 'Translation unavailable, please try again.',
       code: 'server_unconfigured',
     });
     return;
@@ -259,14 +243,8 @@ export default async function handler(
       .filter((l): l is PartyLyricLine => l !== null);
 
     const detected = Boolean(parsed.detected) && lines.length > 0;
-    const songTitle =
-      typeof parsed.songTitle === 'string' && parsed.songTitle.trim()
-        ? parsed.songTitle.trim()
-        : undefined;
-    const artist =
-      typeof parsed.artist === 'string' && parsed.artist.trim()
-        ? parsed.artist.trim()
-        : undefined;
+    const songTitle = sanitizeOutputText(parsed.songTitle ?? '', 120) || undefined;
+    const artist = sanitizeOutputText(parsed.artist ?? '', 120) || undefined;
 
     res.status(200).json({
       detected,
@@ -277,8 +255,7 @@ export default async function handler(
       lines: detected ? lines : [],
       latencyMs,
     });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Party lyric analysis failed.';
-    res.status(502).json({ error: message });
+  } catch {
+    res.status(502).json({ error: 'Translation unavailable, please try again.' });
   }
 }
