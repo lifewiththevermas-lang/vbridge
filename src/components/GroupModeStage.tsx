@@ -19,8 +19,12 @@ import {
 import { PipelineStatus, TranscriptTurn } from '../types';
 import { EnrolledSpeaker } from '../services/groupAudioService';
 
+export type GroupSubMode = 'multi' | 'lecture';
+
 interface GroupModeStageProps {
   turns: TranscriptTurn[];
+  groupSubMode: GroupSubMode;
+  onChangeGroupSubMode: (subMode: GroupSubMode) => void;
   enrolledSpeakers: EnrolledSpeaker[];
   activeTalkingSpeakerId: string | null;
   diarizingChunk: boolean;
@@ -144,6 +148,8 @@ function resolveTurnTheme(
  */
 export const GroupModeStage: React.FC<GroupModeStageProps> = ({
   turns,
+  groupSubMode,
+  onChangeGroupSubMode,
   enrolledSpeakers,
   activeTalkingSpeakerId,
   diarizingChunk,
@@ -222,11 +228,51 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
       aria-label="Group rolling caption feed"
       className="flex-1 min-h-0 w-full max-w-full vb-card rounded-xl p-2 flex flex-col gap-1.5 overflow-hidden"
     >
-      {/* Row A: Slim Horizontal Enrolled Speakers Strip + "+ Add Speaker" */}
+      {/* Row A: Slim Horizontal Context & Enrolled Speakers Strip (scrolls inside, never overflows 375px) */}
       <div
         aria-label="Enrolled speakers"
         className="shrink-0 w-full max-w-full flex items-center gap-1.5 overflow-x-auto pb-0.5"
       >
+        {/* Compact Multi-Speaker | Lecture Context Pill */}
+        <div
+          role="group"
+          aria-label="Group listening style"
+          className="inline-flex items-center p-0.5 rounded-full vb-subtle shrink-0 h-7"
+        >
+          {(
+            [
+              { value: 'multi', label: 'Multi-Speaker' },
+              { value: 'lecture', label: 'Lecture' },
+            ] as Array<{ value: GroupSubMode; label: string }>
+          ).map((opt) => {
+            const active = groupSubMode === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onChangeGroupSubMode(opt.value)}
+                className={`h-6 px-2 rounded-full text-[10px] font-extrabold whitespace-nowrap cursor-pointer ${
+                  active
+                    ? 'bg-indigo-500 text-white shadow-sm'
+                    : 'vb-text-secondary hover:text-indigo-300'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={handleOpenEnrollModal}
+          className="shrink-0 h-7 px-2.5 rounded-full bg-teal-500/15 hover:bg-teal-500/25 text-teal-300 border border-teal-400/50 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
+        >
+          <Plus className="w-3 h-3 shrink-0" />
+          <span className="whitespace-nowrap">Add Speaker</span>
+        </button>
+
         {enrolledSpeakers.map((sp) => {
           const theme = getColorByIndex(sp.colorIndex);
           const isTalking =
@@ -260,15 +306,6 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
             </span>
           );
         })}
-
-        <button
-          type="button"
-          onClick={handleOpenEnrollModal}
-          className="shrink-0 h-7 px-2.5 rounded-full bg-teal-500/15 hover:bg-teal-500/25 text-teal-300 border border-teal-400/50 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
-        >
-          <Plus className="w-3 h-3 shrink-0" />
-          <span className="whitespace-nowrap">Add Speaker</span>
-        </button>
       </div>
 
       {/* Row B: Compact Mode Status + Earphones / Pause / Clear / 1:1 Focus */}
@@ -385,13 +422,93 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
         {turns.length === 0 && !interimText ? (
           <div className="flex-1 flex flex-col items-center justify-center text-center px-4 gap-1.5">
             <Users className="w-6 h-6 text-indigo-400 opacity-80" />
-            <p className="text-sm font-bold">Automatic Group Voice Recognition</p>
+            <p className="text-sm font-extrabold">Tables, Meetings &amp; Lectures</p>
             <p className="text-xs vb-text-muted max-w-xs leading-relaxed">
-              Tap <strong>+ Add Speaker</strong> to enroll voices, then tap{' '}
-              <strong>Start Group Listening</strong> below — speaker &amp; language switch
-              automatically.
+              Tap Start Listening once for hands-free live translation. Auto-identifies speakers at
+              a table—or follows a single instructor nonstop in lectures &amp; training.
             </p>
           </div>
+        ) : groupSubMode === 'lecture' ? (
+          <>
+            {(() => {
+              // Lecture Mode: group consecutive turns into clean flowing training paragraphs
+              const paragraphs: Array<{
+                key: string;
+                label: string;
+                firstTs: number;
+                items: TranscriptTurn[];
+              }> = [];
+              for (const turn of turns) {
+                const speakerId = String(turn.groupSpeaker ?? 'INSTRUCTOR');
+                const matchedEnrolled = enrolledSpeakers.find((s) => s.speakerId === speakerId);
+                const label =
+                  matchedEnrolled?.name ||
+                  (turn.speakerLabel && !/^Guest\s*\d+$/i.test(turn.speakerLabel)
+                    ? turn.speakerLabel
+                    : 'Instructor');
+                const last = paragraphs[paragraphs.length - 1];
+                if (last && last.label === label && last.items.length < 4 && !turn.unclear) {
+                  last.items.push(turn);
+                } else {
+                  paragraphs.push({
+                    key: `lec-${turn.id}`,
+                    label,
+                    firstTs: turn.timestamp,
+                    items: [turn],
+                  });
+                }
+              }
+              return paragraphs.map((para) => {
+                const latest = para.items[para.items.length - 1];
+                return (
+                  <article
+                    key={para.key}
+                    data-speaker={para.label}
+                    style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 88px' }}
+                    className="vb-subtle rounded-xl px-3 py-2.5 border-l-4 border-l-indigo-400 space-y-1 shrink-0"
+                  >
+                    <div className="flex items-center justify-between gap-1.5 text-[10px] tabular-nums">
+                      <span className="px-1.5 py-0.5 rounded font-extrabold border leading-none bg-indigo-500/20 text-indigo-300 border-indigo-400/50">
+                        {para.label}
+                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span className="vb-text-muted">
+                          {new Date(para.firstTs).toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            second: '2-digit',
+                          })}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onReplayTurn(latest)}
+                          aria-label="Replay paragraph"
+                          className="h-6 w-6 rounded vb-card inline-flex items-center justify-center hover:border-teal-400 cursor-pointer"
+                        >
+                          <Volume2 className="w-3 h-3 text-teal-400" />
+                        </button>
+                      </div>
+                    </div>
+                    <p className="text-sm sm:text-base font-bold leading-relaxed break-words">
+                      {para.items.map((t) => t.translatedText).join(' ')}
+                    </p>
+                    <p className="text-[11px] vb-text-muted leading-snug break-words">
+                      {para.items.map((t) => t.sourceText).join(' ')}
+                    </p>
+                  </article>
+                );
+              });
+            })()}
+
+            {interimText && (
+              <div className="shrink-0 rounded-lg vb-subtle px-2.5 py-1.5 border-l-4 border-l-indigo-400 border border-indigo-400/35 flex items-center justify-between gap-2 text-xs">
+                <span className="truncate italic opacity-90">{interimText}</span>
+                <span className="shrink-0 text-[10px] font-bold text-indigo-300 uppercase">
+                  {status === 'translating' ? 'Translating…' : 'Instructor live'}
+                </span>
+              </div>
+            )}
+          </>
         ) : (
           <>
             {turns.map((turn) => {

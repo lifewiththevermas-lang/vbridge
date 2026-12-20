@@ -47,7 +47,6 @@ import {
 } from './types';
 import {
   ENGLISH_ACCENT_OPTIONS,
-  getEnglishAccentLabel,
   resolveEnglishLocale,
 } from './data/accents';
 import { MEXICO_CATEGORIES, MEXICO_PHRASEBOOK } from './data/phrasebooks';
@@ -65,7 +64,7 @@ import { PhoneCallView } from './components/PhoneCallView';
 import { AuthScreen } from './components/AuthScreen';
 import { AdminConsole } from './components/AdminConsole';
 import { AccountSecurityPanel } from './components/AccountSecurityPanel';
-import { GroupModeStage } from './components/GroupModeStage';
+import { GroupModeStage, GroupSubMode } from './components/GroupModeStage';
 import { MarketModeStage, MarketQuickPill } from './components/MarketModeStage';
 import { PartyModeStage } from './components/PartyModeStage';
 import { AuthUser, MASTER_ADMIN_USERNAME, authService } from './services/authService';
@@ -142,7 +141,8 @@ export function App(): React.ReactElement {
   const [appMode, setAppMode] = useState<AppMode>('face_to_face');
   const [scenario, setScenario] = useState<ScenarioMode>('one_to_one');
 
-  // Group Mode State (Unlimited Voice-Enrolled Speakers + Auto-Diarization)
+  // Group Mode State (Unlimited Voice-Enrolled Speakers + Auto-Diarization + Lecture Mode)
+  const [groupSubMode, setGroupSubMode] = useState<GroupSubMode>('multi');
   const [activeGroupSpeaker] = useState<GroupSpeakerId>('GUEST_1');
   const [enrolledSpeakers, setEnrolledSpeakers] = useState<EnrolledSpeaker[]>([]);
   const enrolledSpeakersRef = useRef<EnrolledSpeaker[]>([]);
@@ -2008,6 +2008,8 @@ export function App(): React.ReactElement {
         ) : scenario === 'group' ? (
           <GroupModeStage
             turns={groupTurns}
+            groupSubMode={groupSubMode}
+            onChangeGroupSubMode={setGroupSubMode}
             enrolledSpeakers={enrolledSpeakers}
             activeTalkingSpeakerId={activeTalkingSpeakerId}
             diarizingChunk={diarizingChunk}
@@ -2279,8 +2281,7 @@ export function App(): React.ReactElement {
                 <div className="space-y-1">
                   <p className="text-2xl font-bold leading-tight">Ready to translate</p>
                   <p className="text-xs vb-text-muted">
-                    Tap <strong>Speak English</strong> ({getEnglishAccentLabel(resolvedEnglishLocale)}) or{' '}
-                    <strong>Hablar Español</strong> below.
+                    Face-to-Face • Tap your language button to speak, then translate.
                   </p>
                 </div>
               )}
@@ -2459,10 +2460,14 @@ export function App(): React.ReactElement {
                   <Mic className="w-4 h-4 shrink-0" />
                   <span className="flex flex-col items-start sm:flex-row sm:items-center sm:gap-2 min-w-0 leading-tight">
                     <span className="text-xs sm:text-sm font-extrabold truncate">
-                      Start Group Listening
+                      {groupSubMode === 'lecture'
+                        ? 'Start Lecture Listening'
+                        : 'Start Group Listening'}
                     </span>
                     <span className="text-[10px] font-semibold opacity-80 truncate">
-                      Auto-detects speaker &amp; language
+                      {groupSubMode === 'lecture'
+                        ? 'Continuous instructor & training notes'
+                        : 'Auto-detects speaker & language'}
                     </span>
                   </span>
                 </>

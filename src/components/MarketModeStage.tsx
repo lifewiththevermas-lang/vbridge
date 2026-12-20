@@ -104,7 +104,7 @@ export const MarketModeStage: React.FC<MarketModeStageProps> = ({
               ¿Cuánto cuesta?
             </p>
             <p className="text-xs opacity-80 vb-text-secondary">
-              How much? — Tap a quick pill below or speak directly.
+              Quick &amp; Direct • Markets, taxis &amp; fast street phrases.
             </p>
           </div>
         )}

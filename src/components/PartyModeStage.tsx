@@ -165,8 +165,7 @@ export const PartyModeStage: React.FC<PartyModeStageProps> = ({
               </div>
               <p className="text-sm font-extrabold">Live Club &amp; Music Lyric Translator</p>
               <p className="text-xs vb-text-muted max-w-xs leading-relaxed">
-                Tap <strong>Listen to Music</strong> below. VBridge cuts through bass &amp; crowd
-                noise to show the real meaning &amp; vibe of Spanish, English, or Spanglish songs.
+                Clubs &amp; Bars • Live dual-language lyrics (ES ↔ EN), muted by default.
               </p>
               {instrumentalBeat && isListening && (
                 <span className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-teal-500/15 border border-teal-400/40 text-teal-300 px-3 py-1 text-xs font-bold animate-pulse">
