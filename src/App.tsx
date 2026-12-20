@@ -13,6 +13,7 @@ import {
   Mic,
   MicOff,
   Moon,
+  Music,
   PhoneCall,
   RotateCw,
   Send,
@@ -66,6 +67,7 @@ import { AdminConsole } from './components/AdminConsole';
 import { AccountSecurityPanel } from './components/AccountSecurityPanel';
 import { GroupModeStage } from './components/GroupModeStage';
 import { MarketModeStage, MarketQuickPill } from './components/MarketModeStage';
+import { PartyModeStage } from './components/PartyModeStage';
 import { AuthUser, MASTER_ADMIN_USERNAME, authService } from './services/authService';
 import {
   EnrolledSpeaker,
@@ -74,6 +76,11 @@ import {
   enrollSpeakerFromAudio,
   recordVoiceEnrollmentSample,
 } from './services/groupAudioService';
+import {
+  PartyLyricEntry,
+  PartyTargetLang,
+  analyzePartyLyrics,
+} from './services/partyAudioService';
 
 const SIMPLE_SESSION_ID = 'vozbridge-en-mx-history';
 
@@ -156,6 +163,22 @@ export function App(): React.ReactElement {
   const diarizeBackoffUntilRef = useRef(0);
   const diarizeBackoffStepRef = useRef(0);
   const diarizeQueueRef = useRef<Promise<void>>(Promise.resolve());
+
+  // Party Mode State (Live Music & Club Lyric Translator — strictly visual-first, muted)
+  const [partyTargetLang, setPartyTargetLang] = useState<PartyTargetLang>('en');
+  const partyTargetLangRef = useRef<PartyTargetLang>('en');
+  partyTargetLangRef.current = partyTargetLang;
+  const [partyEntries, setPartyEntries] = useState<PartyLyricEntry[]>([]);
+  const [partyNowPlaying, setPartyNowPlaying] = useState<{
+    artist?: string;
+    songTitle?: string;
+  } | null>(null);
+  const [partyListening, setPartyListening] = useState(false);
+  const [partyProcessing, setPartyProcessing] = useState(false);
+  const [partyInstrumental, setPartyInstrumental] = useState(false);
+  const [partyStatusHint, setPartyStatusHint] = useState<string | null>(null);
+  const partyRecorderRef = useRef<GroupAudioRecorder | null>(null);
+  const partyQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   // Phone Call Mode State
   const [autoTranslateCaller, setAutoTranslateCaller] = useState(true);
@@ -762,6 +785,7 @@ export function App(): React.ReactElement {
       unsubscribeTts();
       pipeline.destroy();
       groupRecorderRef.current?.stop();
+      partyRecorderRef.current?.stop();
       chunker.reset(true);
       groupChunker.reset(true);
       ttsService.stop();
@@ -808,9 +832,14 @@ export function App(): React.ReactElement {
     }
     audioPipelineRef.current?.stop();
     groupRecorderRef.current?.stop();
+    partyRecorderRef.current?.stop();
     ttsService.stop();
     clearSpeechBuffer();
     setDiarizingChunk(false);
+    setPartyListening(false);
+    setPartyProcessing(false);
+    setPartyInstrumental(false);
+    setPartyStatusHint(null);
     setActiveSpeaker(null);
     setNotice(null);
     setStatus('idle');
@@ -987,6 +1016,107 @@ export function App(): React.ReactElement {
     } else {
       const started = audioPipelineRef.current?.start(resolvedEnglishLocale);
       if (!started) setActiveSpeaker(null);
+    }
+  };
+
+  const handleTogglePartyListening = async () => {
+    if (partyListening || partyRecorderRef.current?.isRunning()) {
+      partyRecorderRef.current?.stop();
+      setPartyListening(false);
+      setPartyProcessing(false);
+      setPartyInstrumental(false);
+      setPartyStatusHint(null);
+      setStatus('idle');
+      return;
+    }
+
+    setNotice(null);
+    setPartyStatusHint(null);
+    setPartyInstrumental(false);
+    ttsService.stop();
+    audioPipelineRef.current?.stop();
+    groupRecorderRef.current?.stop();
+    partyRecorderRef.current?.stop();
+
+    if (!GroupAudioRecorder.isSupported()) {
+      setPartyStatusHint('Microphone recording unavailable in this browser');
+      return;
+    }
+
+    const recorder = new GroupAudioRecorder(
+      {
+        onSegmentReady: (audioBase64, mimeType) => {
+          partyQueueRef.current = partyQueueRef.current.then(async () => {
+            if (stateRef.current.scenario !== 'party' || !recorder.isRunning()) return;
+            setPartyProcessing(true);
+            try {
+              const res = await analyzePartyLyrics({
+                audioBase64,
+                mimeType,
+                targetLang: partyTargetLangRef.current,
+              });
+
+              if (res.status === 'unavailable') {
+                setPartyStatusHint('Requires live Vercel backend (/api/party-lyrics)');
+                recorder.stop();
+                setPartyListening(false);
+                setStatus('idle');
+                return;
+              }
+
+              if (res.status === 'transient_error') {
+                setPartyStatusHint(res.message);
+                return;
+              }
+
+              setPartyStatusHint(null);
+              setLastLatencyMs(res.latencyMs);
+
+              if (res.songTitle || res.artist) {
+                setPartyNowPlaying({
+                  artist: res.artist,
+                  songTitle: res.songTitle,
+                });
+              }
+
+              if (!res.detected || res.lines.length === 0) {
+                setPartyInstrumental(true);
+                return;
+              }
+
+              setPartyInstrumental(false);
+              const now = Date.now();
+              const nextLines: PartyLyricEntry[] = res.lines.map((line, idx) => ({
+                id: `pty-${now}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+                timestamp: now + idx,
+                original: line.original,
+                translated: line.translated,
+                sameLanguage: res.sameLanguage,
+                sourceLang: res.sourceLang,
+              }));
+              setPartyEntries((prev) => [...prev, ...nextLines].slice(-120));
+            } finally {
+              setPartyProcessing(false);
+            }
+          });
+        },
+        onError: () => {
+          setPartyStatusHint('Allow microphone access to listen to music');
+          setPartyListening(false);
+          setStatus('idle');
+        },
+      },
+      7000
+    );
+
+    partyRecorderRef.current = recorder;
+    const started = await recorder.start();
+    if (started) {
+      setPartyListening(true);
+      setStatus('listening');
+    } else {
+      setPartyListening(false);
+      setStatus('idle');
     }
   };
 
@@ -1601,8 +1731,8 @@ export function App(): React.ReactElement {
       {/* =================================================================
           ROW 2: SLIM MODE & TONE STRIP (h-8)
          ================================================================= */}
-      <div className="h-8 shrink-0 flex items-center justify-between gap-1.5 min-w-0">
-        {/* Left: 3-Way Scenario Segmented Pill (1:1 | Group | Market) */}
+      <div className="h-8 shrink-0 flex items-center justify-between gap-1 min-w-0 w-full max-w-full">
+        {/* Left: 4-Way Scenario Segmented Pill (1:1 | Group | Market | Party) */}
         <div
           role="tablist"
           aria-label="Scenario mode"
@@ -1613,6 +1743,7 @@ export function App(): React.ReactElement {
               { id: 'one_to_one', label: '1:1' },
               { id: 'group', label: 'Group' },
               { id: 'market', label: 'Market' },
+              { id: 'party', label: 'Party' },
             ] as const
           ).map((item) => {
             const active = appMode === 'face_to_face' && scenario === item.id;
@@ -1623,13 +1754,15 @@ export function App(): React.ReactElement {
                 role="tab"
                 aria-selected={active}
                 onClick={() => handleSelectScenario(item.id)}
-                className={`h-7 px-2 sm:px-2.5 rounded-md text-[11px] font-bold cursor-pointer ${
+                className={`h-7 px-1.5 sm:px-2 rounded-md text-[10.5px] sm:text-xs font-bold cursor-pointer ${
                   active
                     ? item.id === 'market'
                       ? 'bg-amber-500 text-slate-950 shadow-sm'
                       : item.id === 'group'
                         ? 'bg-indigo-500 text-white shadow-sm'
-                        : 'bg-teal-500 text-slate-950 shadow-sm'
+                        : item.id === 'party'
+                          ? 'bg-gradient-to-r from-teal-500 to-indigo-500 text-white shadow-sm'
+                          : 'bg-teal-500 text-slate-950 shadow-sm'
                     : 'vb-text-secondary hover:text-teal-300'
                 }`}
               >
@@ -1640,7 +1773,7 @@ export function App(): React.ReactElement {
         </div>
 
         {/* Right: Compact Tú | Usted + Mini Accent Dropdown */}
-        <div className="flex items-center gap-1.5 min-w-0">
+        <div className="flex items-center gap-1 min-w-0 shrink">
           <div
             role="group"
             aria-label="Spanish register"
@@ -1650,7 +1783,7 @@ export function App(): React.ReactElement {
               type="button"
               onClick={() => setTone('casual')}
               aria-pressed={tone === 'casual'}
-              className={`h-7 px-2 rounded-md text-[11px] font-bold cursor-pointer ${
+              className={`h-7 px-1.5 sm:px-2 rounded-md text-[10.5px] sm:text-[11px] font-bold cursor-pointer ${
                 tone === 'casual'
                   ? 'bg-amber-500 text-slate-950'
                   : 'vb-text-secondary hover:text-amber-300'
@@ -1798,6 +1931,23 @@ export function App(): React.ReactElement {
             onReplayTurn={(t) =>
               speakText(t.translatedText, t.targetLocale, true, t.detectedVoiceGender, settings.ttsRate)
             }
+          />
+        ) : scenario === 'party' ? (
+          <PartyModeStage
+            entries={partyEntries}
+            targetLang={partyTargetLang}
+            onChangeTargetLang={setPartyTargetLang}
+            nowPlaying={partyNowPlaying}
+            isListening={partyListening}
+            isProcessing={partyProcessing}
+            instrumentalBeat={partyInstrumental}
+            statusHint={partyStatusHint}
+            onClear={() => {
+              setPartyEntries([]);
+              setPartyNowPlaying(null);
+              setPartyInstrumental(false);
+              setPartyStatusHint(null);
+            }}
           />
         ) : scenario === 'market' ? (
           <MarketModeStage
@@ -2097,9 +2247,9 @@ export function App(): React.ReactElement {
       </main>
 
       {/* =================================================================
-          ROW 4: SLIM VOICE & SPEED MICRO-ROW (hidden in Group Mode)
+          ROW 4: SLIM VOICE & SPEED MICRO-ROW (hidden in Group & Party Modes)
          ================================================================= */}
-      {appMode === 'face_to_face' && scenario !== 'group' && (
+      {appMode === 'face_to_face' && scenario !== 'group' && scenario !== 'party' && (
         <div className="h-7 shrink-0 w-full max-w-full min-w-0 overflow-hidden flex items-center justify-between gap-1.5">
           <div
             className="inline-flex items-center gap-1 min-w-0 shrink"
@@ -2222,7 +2372,54 @@ export function App(): React.ReactElement {
         </div>
       )}
 
-      {appMode === 'face_to_face' && scenario !== 'group' && (
+      {appMode === 'face_to_face' && scenario === 'party' && (
+        <div className="h-12 shrink-0 w-full max-w-full min-w-0">
+          <div className="relative h-12 w-full min-w-0">
+            {partyListening && (
+              <span
+                aria-hidden="true"
+                className="vb-mic-pulse respect-motion pointer-events-none absolute inset-0 rounded-xl border-2 border-indigo-400"
+              />
+            )}
+            <button
+              type="button"
+              onClick={() => void handleTogglePartyListening()}
+              aria-pressed={partyListening}
+              className={`relative w-full h-12 rounded-xl px-3 flex items-center justify-center gap-2 font-extrabold shadow-md cursor-pointer ${
+                partyListening
+                  ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                  : 'bg-gradient-to-r from-teal-500 to-indigo-500 hover:opacity-95 text-white'
+              }`}
+            >
+              {partyListening ? (
+                <>
+                  <span
+                    aria-hidden="true"
+                    className="w-2.5 h-2.5 rounded-full bg-white animate-pulse shrink-0"
+                  />
+                  <span className="text-xs sm:text-sm truncate">
+                    Listening Live • Tap to Stop
+                  </span>
+                  <span className="vb-eq shrink-0 text-white" aria-hidden="true">
+                    <span />
+                    <span />
+                    <span />
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Music className="w-4 h-4 shrink-0" />
+                  <span className="text-xs sm:text-sm font-extrabold truncate">
+                    Listen to Music
+                  </span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {appMode === 'face_to_face' && scenario !== 'group' && scenario !== 'party' && (
         <div className="h-12 shrink-0 w-full max-w-full min-w-0 grid grid-cols-2 gap-2">
           <div className="relative h-12 min-w-0">
             {isListeningEn && (
