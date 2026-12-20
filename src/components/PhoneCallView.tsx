@@ -24,6 +24,7 @@ import {
   SpeakerSide,
   TranscriptTurn,
   VoiceGender,
+  VoiceGenderPreference,
 } from '../types';
 
 interface QuickPhoneReply {
@@ -75,6 +76,10 @@ const QUICK_PHONE_REPLIES: QuickPhoneReply[] = [
 interface PhoneCallViewProps {
   tone: MexicoTone;
   englishLocale: EnglishLocale;
+  voiceGenderPreference: VoiceGenderPreference;
+  onChangeVoiceGender: (pref: VoiceGenderPreference) => void;
+  ttsRate: number;
+  onChangeTtsRate: (rate: number) => void;
   status: PipelineStatus;
   activeSpeaker: SpeakerSide | null;
   committedBuffer: string;
@@ -93,9 +98,11 @@ interface PhoneCallViewProps {
   onToggleCallerMic: () => void;
   onToggleEnglishReplyMic: () => void;
   onTranslateCallerNow: () => void;
+  onTranslateTypedInCall: (text: string, direction: 'es_to_en' | 'en_to_es') => Promise<void>;
   onClearCallerBuffer: () => void;
   onSpeakSpanishReply: (text: string) => void;
   onSpeakEnglishText: (text: string) => void;
+  onReplayTurn: (turn: TranscriptTurn) => void;
   onStopAudio: () => void;
   onUploadAudio: (file: File) => void;
   onOpenSettings: () => void;
@@ -104,6 +111,10 @@ interface PhoneCallViewProps {
 export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
   tone,
   englishLocale,
+  voiceGenderPreference,
+  onChangeVoiceGender,
+  ttsRate,
+  onChangeTtsRate,
   status,
   activeSpeaker,
   committedBuffer,
@@ -122,14 +133,18 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
   onToggleCallerMic,
   onToggleEnglishReplyMic,
   onTranslateCallerNow,
+  onTranslateTypedInCall,
   onClearCallerBuffer,
   onSpeakSpanishReply,
   onSpeakEnglishText,
+  onReplayTurn,
   onStopAudio,
   onUploadAudio,
   onOpenSettings,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [phoneDirection, setPhoneDirection] = useState<'es_to_en' | 'en_to_es'>('es_to_en');
+  const [phoneTypedInput, setPhoneTypedInput] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [lastReplyPlayed, setLastReplyPlayed] = useState<string | null>(null);
 
@@ -138,6 +153,22 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
   const isEchoGuard = status === 'echo_guard';
   const fullBuffer = `${committedBuffer} ${interimText}`.replace(/\s+/g, ' ').trim();
   const latestCallerTurn = callerTurns[0] ?? null;
+
+  const handleSwitchDirection = (next: 'es_to_en' | 'en_to_es') => {
+    if (next === phoneDirection) return;
+    if (isListeningCaller) onToggleCallerMic();
+    if (isListeningEnglishReply) onToggleEnglishReplyMic();
+    onClearCallerBuffer();
+    setPhoneDirection(next);
+  };
+
+  const handlePhoneTypeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = phoneTypedInput.trim();
+    if (!cleaned || isTranslating) return;
+    setPhoneTypedInput('');
+    await onTranslateTypedInCall(cleaned, phoneDirection);
+  };
 
   const handleCopy = async (id: string, text: string) => {
     try {
@@ -167,58 +198,156 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
   return (
     <div className="space-y-4">
       {/* =================================================================
-          TOP: LIVE INCOMING SPANISH CAPTIONS (CALLER ON SPEAKER)
+          TOP: BIDIRECTIONAL PHONE ASSISTANCE (ES -> EN & EN -> ES-MX)
          ================================================================= */}
       <section
-        aria-label="Live incoming Spanish caller captions"
-        className="vb-card rounded-3xl border-2 border-amber-400/50 p-4 sm:p-5 space-y-3.5 shadow-xl"
+        aria-label="Live bidirectional phone call interpreter"
+        className={`vb-card rounded-2xl border-2 p-3 sm:p-4 space-y-3 shadow-xl w-full max-w-full min-w-0 ${
+          phoneDirection === 'en_to_es' ? 'border-teal-400/55' : 'border-amber-400/55'
+        }`}
       >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-300 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider">
-              <PhoneCall className="w-3.5 h-3.5" />
-              Caller (es-MX → {englishLocale})
-            </span>
-
-            {isEchoGuard && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/20 border border-indigo-400/50 text-indigo-200 px-2.5 py-1 text-[11px] font-bold">
-                <ShieldCheck className="w-3.5 h-3.5" />
-                Echo Guard (Mic Paused)
-              </span>
-            )}
-
-            {detectedGender !== 'unknown' && (
-              <span className="inline-flex items-center rounded-full vb-subtle px-2 py-0.5 text-[10px] font-bold vb-text-secondary">
-                {detectedGender === 'male' ? 'Male' : 'Female'}
-                {detectedMedianHz ? ` ~${detectedMedianHz} Hz` : ''}
-              </span>
-            )}
+        {/* Bidirectional Direction Toggle: ES -> EN | EN -> ES-MX */}
+        <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+          <div
+            role="group"
+            aria-label="Phone translation direction"
+            className="grid grid-cols-2 gap-1 p-0.5 rounded-xl vb-subtle w-full sm:w-auto"
+          >
+            <button
+              type="button"
+              aria-pressed={phoneDirection === 'es_to_en'}
+              onClick={() => handleSwitchDirection('es_to_en')}
+              className={`h-8 px-2.5 rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer ${
+                phoneDirection === 'es_to_en'
+                  ? 'bg-amber-500 text-slate-950 shadow-sm'
+                  : 'vb-text-secondary hover:text-amber-300'
+              }`}
+            >
+              <PhoneCall className="w-3 h-3 shrink-0" />
+              <span className="truncate">ES → EN</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={phoneDirection === 'en_to_es'}
+              onClick={() => handleSwitchDirection('en_to_es')}
+              className={`h-8 px-2.5 rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer ${
+                phoneDirection === 'en_to_es'
+                  ? 'bg-teal-500 text-slate-950 shadow-sm'
+                  : 'vb-text-secondary hover:text-teal-300'
+              }`}
+            >
+              <Send className="w-3 h-3 shrink-0" />
+              <span className="truncate">EN → ES-MX</span>
+            </button>
           </div>
 
-          <button
-            type="button"
-            role="switch"
-            aria-checked={autoTranslateCaller}
-            onClick={onToggleAutoTranslateCaller}
-            className={`min-h-[36px] px-3 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
-              autoTranslateCaller
-                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50'
-                : 'vb-subtle vb-text-muted border-transparent hover:border-slate-500'
-            }`}
-          >
-            Auto-Translate 1.5s Pause: {autoTranslateCaller ? 'ON' : 'OFF'}
-          </button>
+          <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+            {isEchoGuard && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/20 border border-indigo-400/50 text-indigo-200 px-2 py-0.5 text-[10px] font-bold">
+                <ShieldCheck className="w-3 h-3" />
+                Echo Guard
+              </span>
+            )}
+            {detectedGender !== 'unknown' && (
+              <span className="inline-flex items-center rounded-full vb-subtle px-2 py-0.5 text-[10px] font-bold vb-text-secondary">
+                {detectedGender === 'male' ? 'M' : 'F'}
+                {detectedMedianHz ? ` ~${detectedMedianHz}Hz` : ''}
+              </span>
+            )}
+            {phoneDirection === 'es_to_en' && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoTranslateCaller}
+                onClick={onToggleAutoTranslateCaller}
+                className={`h-7 px-2.5 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                  autoTranslateCaller
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50'
+                    : 'vb-subtle vb-text-muted border-transparent hover:border-slate-500'
+                }`}
+              >
+                Auto 1.5s: {autoTranslateCaller ? 'ON' : 'OFF'}
+              </button>
+            )}
+          </div>
         </div>
 
-        {/* Live Spanish Incoming Transcript Box */}
-        <div className="vb-subtle rounded-2xl p-3.5 min-h-[76px] max-h-40 overflow-y-auto space-y-1">
-          <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider vb-text-muted">
+        {/* Compact Voice (Auto | M | F) & Speed (0.85x | 1.0x | 1.15x) Micro-Row */}
+        <div className="h-7 w-full max-w-full min-w-0 overflow-hidden flex items-center justify-between gap-1.5">
+          <div
+            className="inline-flex items-center gap-1 min-w-0 shrink"
+            role="group"
+            aria-label="Phone TTS voice gender"
+          >
+            {(
+              [
+                { value: 'auto', label: 'Auto' },
+                { value: 'male', label: 'M' },
+                { value: 'female', label: 'F' },
+              ] as Array<{ value: VoiceGenderPreference; label: string }>
+            ).map((opt) => {
+              const active = voiceGenderPreference === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onChangeVoiceGender(opt.value)}
+                  className={`h-7 px-2 rounded-lg text-[11px] font-bold border cursor-pointer shrink-0 ${
+                    active
+                      ? 'bg-teal-500 text-slate-950 border-teal-400'
+                      : 'vb-subtle vb-text-secondary border-transparent hover:border-slate-500'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            className="inline-flex items-center gap-1 tabular-nums min-w-0 shrink"
+            role="group"
+            aria-label="Phone TTS playback speed"
+          >
+            {(
+              [
+                { rate: 0.85, label: '0.85×' },
+                { rate: 1.0, label: '1.0×' },
+                { rate: 1.15, label: '1.15×' },
+              ] as const
+            ).map((opt) => {
+              const active = Math.abs(ttsRate - opt.rate) < 0.03;
+              return (
+                <button
+                  key={opt.rate}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onChangeTtsRate(opt.rate)}
+                  className={`h-7 px-2 rounded-lg text-[11px] font-bold border cursor-pointer shrink-0 ${
+                    active
+                      ? 'bg-amber-500 text-slate-950 border-amber-400'
+                      : 'vb-subtle vb-text-secondary border-transparent hover:border-slate-500'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Live Transcript Box */}
+        <div className="vb-subtle rounded-xl p-3 min-h-[64px] max-h-32 overflow-y-auto space-y-1">
+          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider vb-text-muted">
             <span>
               {isListeningCaller
-                ? 'Listening to caller on speaker...'
+                ? 'Listening to Spanish caller…'
                 : isListeningEnglishReply
-                  ? 'Listening to your English reply...'
-                  : 'Incoming Spanish Transcript'}
+                  ? 'Listening to your English reply…'
+                  : phoneDirection === 'en_to_es'
+                    ? `Your English Reply (${englishLocale} → es-MX • ${tone === 'formal' ? 'Usted' : 'Tú'})`
+                    : `Incoming Spanish Caller (es-MX → ${englishLocale})`}
             </span>
             {fullBuffer && (
               <button
@@ -231,7 +360,7 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
             )}
           </div>
           {fullBuffer ? (
-            <p className="text-base sm:text-lg font-medium leading-relaxed break-words">
+            <p className="text-sm sm:text-base font-medium leading-relaxed break-words">
               <span>{committedBuffer}</span>
               {interimText && (
                 <span className={committedBuffer ? 'ml-1.5 italic opacity-75' : 'italic opacity-75'}>
@@ -240,27 +369,137 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
               )}
             </p>
           ) : (
-            <p className="text-sm vb-text-muted italic">
-              Put your Spanish phone call on speaker nearby and tap{' '}
-              <strong>Listen to Caller</strong> below.
+            <p className="text-xs vb-text-muted italic">
+              {phoneDirection === 'en_to_es'
+                ? 'Speak or type English below — VBridge translates & plays polite Mexican Spanish into the call.'
+                : 'Put your Spanish call on speaker and tap Listen, or type/paste what they said below.'}
             </p>
           )}
         </div>
 
-        {/* Large Readable Latest English Translation Caption */}
+        {/* Bidirectional Live Mic + Translate Action Pair */}
+        <div className="grid grid-cols-2 gap-2 w-full max-w-full min-w-0">
+          {phoneDirection === 'es_to_en' ? (
+            <button
+              type="button"
+              onClick={onToggleCallerMic}
+              className={`h-11 min-w-0 px-2.5 rounded-xl font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 shadow-md transition cursor-pointer ${
+                isListeningCaller
+                  ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                  : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+              }`}
+            >
+              {isListeningCaller ? (
+                <MicOff className="w-4 h-4 shrink-0" />
+              ) : (
+                <Mic className="w-4 h-4 shrink-0" />
+              )}
+              <span className="truncate">
+                {isListeningCaller ? 'Stop Caller Mic' : 'Listen (es-MX)'}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onToggleEnglishReplyMic}
+              className={`h-11 min-w-0 px-2.5 rounded-xl font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 shadow-md transition cursor-pointer ${
+                isListeningEnglishReply
+                  ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                  : 'bg-teal-500 hover:bg-teal-400 text-slate-950'
+              }`}
+            >
+              {isListeningEnglishReply ? (
+                <MicOff className="w-4 h-4 shrink-0" />
+              ) : (
+                <Mic className="w-4 h-4 shrink-0" />
+              )}
+              <span className="truncate">
+                {isListeningEnglishReply ? 'Stop & Send ES' : 'Speak English'}
+              </span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={!fullBuffer || isTranslating}
+            onClick={onTranslateCallerNow}
+            className="h-11 min-w-0 px-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 shadow-md transition cursor-pointer"
+          >
+            {isTranslating ? (
+              <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+            ) : (
+              <Send className="w-4 h-4 shrink-0" />
+            )}
+            <span className="truncate">
+              {isTranslating
+                ? 'Translating…'
+                : phoneDirection === 'en_to_es'
+                  ? 'Play Spanish'
+                  : 'Translate → EN'}
+            </span>
+          </button>
+        </div>
+
+        {/* Bidirectional Type / Paste Bar (16px text-base prevents iOS auto-zoom) */}
+        <form
+          onSubmit={(e) => void handlePhoneTypeSubmit(e)}
+          className="flex items-center gap-1.5 w-full max-w-full min-w-0"
+        >
+          <input
+            type="text"
+            value={phoneTypedInput}
+            onChange={(e) => setPhoneTypedInput(e.target.value)}
+            placeholder={
+              phoneDirection === 'en_to_es'
+                ? 'Type or paste English reply…'
+                : 'Type or paste Spanish caller…'
+            }
+            aria-label={
+              phoneDirection === 'en_to_es'
+                ? 'Type or paste English to translate to Spanish'
+                : 'Type or paste Spanish to translate to English'
+            }
+            className="flex-1 min-w-0 h-10 rounded-xl vb-subtle px-2.5 text-base sm:text-sm placeholder:text-slate-400 focus:border-teal-500 outline-none"
+          />
+          <button
+            type="submit"
+            disabled={!phoneTypedInput.trim() || isTranslating}
+            aria-label="Send phone text translation"
+            className={`h-10 px-3 rounded-xl disabled:opacity-45 font-extrabold text-xs inline-flex items-center justify-center gap-1 shrink-0 cursor-pointer ${
+              phoneDirection === 'en_to_es'
+                ? 'bg-teal-500 hover:bg-teal-400 text-slate-950'
+                : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+            }`}
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>{phoneDirection === 'en_to_es' ? 'ES' : 'EN'}</span>
+          </button>
+        </form>
+
+        {/* Large Readable Latest Translation Caption */}
         {latestCallerTurn && (
-          <div className="rounded-2xl border border-teal-400/50 vb-en-surface p-4 space-y-2">
+          <div
+            className={`rounded-2xl border p-3.5 space-y-1.5 ${
+              latestCallerTurn.speaker === 'en'
+                ? 'border-amber-400/50 vb-local-surface'
+                : 'border-teal-400/50 vb-en-surface'
+            }`}
+          >
             <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="font-bold text-teal-300 uppercase tracking-wider">
+              <span
+                className={`font-bold uppercase tracking-wider text-[10px] ${
+                  latestCallerTurn.speaker === 'en' ? 'text-amber-300' : 'text-teal-300'
+                }`}
+              >
                 {latestCallerTurn.speaker === 'local'
                   ? `Caller Said (${latestCallerTurn.targetLocale})`
-                  : 'Your Reply Sent (es-MX)'}
+                  : `Your Reply (es-MX • ${tone === 'formal' ? 'Usted' : 'Tú'})`}
               </span>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => onSpeakEnglishText(latestCallerTurn.translatedText)}
-                  className="min-h-[36px] inline-flex items-center gap-1 rounded-lg vb-card px-2.5 text-xs font-bold cursor-pointer hover:border-teal-400"
+                  onClick={() => onReplayTurn(latestCallerTurn)}
+                  className="h-8 inline-flex items-center gap-1 rounded-lg vb-card px-2.5 text-xs font-bold cursor-pointer hover:border-teal-400"
                 >
                   <Volume2 className="w-3.5 h-3.5 text-teal-400" />
                   Replay
@@ -270,7 +509,7 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
                   onClick={() =>
                     void handleCopy(latestCallerTurn.id, latestCallerTurn.translatedText)
                   }
-                  className="min-h-[36px] inline-flex items-center gap-1 rounded-lg vb-card px-2.5 text-xs font-bold cursor-pointer hover:border-teal-400"
+                  className="h-8 inline-flex items-center gap-1 rounded-lg vb-card px-2.5 text-xs font-bold cursor-pointer hover:border-teal-400"
                 >
                   {copiedId === latestCallerTurn.id ? (
                     <>
@@ -287,44 +526,14 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
               </div>
             </div>
 
-            <p className="text-2xl sm:text-3xl font-extrabold leading-tight break-words">
+            <p className="text-xl sm:text-2xl font-extrabold leading-tight break-words">
               {latestCallerTurn.translatedText}
             </p>
-            <p className="text-xs sm:text-sm vb-text-secondary break-words">
+            <p className="text-xs vb-text-secondary break-words">
               {latestCallerTurn.sourceText}
             </p>
           </div>
         )}
-
-        {/* Caller Action Buttons */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <button
-            type="button"
-            onClick={onToggleCallerMic}
-            className={`min-h-[56px] rounded-2xl px-4 py-3 font-extrabold text-sm sm:text-base inline-flex items-center justify-center gap-2 shadow-lg transition cursor-pointer ${
-              isListeningCaller
-                ? 'bg-rose-600 hover:bg-rose-500 text-white'
-                : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
-            }`}
-          >
-            {isListeningCaller ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
-            {isListeningCaller ? 'Pause Caller Mic' : 'Listen to Caller (es-MX)'}
-          </button>
-
-          <button
-            type="button"
-            disabled={!fullBuffer || isTranslating}
-            onClick={onTranslateCallerNow}
-            className="min-h-[56px] rounded-2xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-extrabold text-sm sm:text-base px-4 py-3 inline-flex items-center justify-center gap-2 shadow-lg transition cursor-pointer"
-          >
-            {isTranslating ? (
-              <Loader2 className="w-5 h-5 animate-spin" />
-            ) : (
-              <Send className="w-5 h-5" />
-            )}
-            {isTranslating ? 'Translating...' : 'Translate Caller Now'}
-          </button>
-        </div>
 
         {/* Rolling Previous Call Captions */}
         {callerTurns.length > 1 && (

@@ -1470,17 +1470,40 @@ export function App(): React.ReactElement {
     const combined = `${committedBufferRef.current} ${interimTextRef.current}`
       .replace(/\s+/g, ' ')
       .trim();
+    const isEnglishReply = bufferSpeakerRef.current === 'en' || activeSpeaker === 'en';
     const capturedGender = detectedGenderRef.current;
     if (!combined || isTranslating) return;
+    if (isEnglishReply) {
+      audioPipelineRef.current?.stop();
+      setActiveSpeaker(null);
+    }
     committedBufferRef.current = '';
     interimTextRef.current = '';
     setCommittedBuffer('');
     setInterimText('');
     await executeTranslation(combined, {
-      speakerOverride: 'local',
+      speakerOverride: isEnglishReply ? 'en' : 'local',
       autoDetect: false,
       detectedVoiceGender: capturedGender,
-      skipAutoSpeak: true,
+      skipAutoSpeak: !isEnglishReply,
+    });
+  };
+
+  const handleTranslateTypedInCall = async (
+    text: string,
+    direction: 'es_to_en' | 'en_to_es'
+  ) => {
+    const cleaned = text.trim();
+    if (!cleaned || isTranslating) return;
+    if (!ttsService.isUnlocked()) {
+      ttsService.unlockAudio(false);
+    }
+    setAudioUnlocked(true);
+    const isEnglishReply = direction === 'en_to_es';
+    await executeTranslation(cleaned, {
+      speakerOverride: isEnglishReply ? 'en' : 'local',
+      autoDetect: false,
+      skipAutoSpeak: !isEnglishReply,
     });
   };
 
@@ -2051,6 +2074,12 @@ export function App(): React.ReactElement {
             <PhoneCallView
               tone={tone}
               englishLocale={resolvedEnglishLocale}
+              voiceGenderPreference={settings.voiceGenderPreference}
+              onChangeVoiceGender={(voiceGenderPreference) =>
+                updateSettings({ voiceGenderPreference })
+              }
+              ttsRate={settings.ttsRate}
+              onChangeTtsRate={(ttsRate) => updateSettings({ ttsRate })}
               status={status}
               activeSpeaker={activeSpeaker}
               committedBuffer={committedBuffer}
@@ -2069,10 +2098,20 @@ export function App(): React.ReactElement {
               onToggleCallerMic={handleToggleCallerMic}
               onToggleEnglishReplyMic={handleToggleEnglishReplyMic}
               onTranslateCallerNow={() => void handleTranslateCallerNow()}
+              onTranslateTypedInCall={handleTranslateTypedInCall}
               onClearCallerBuffer={clearSpeechBuffer}
               onSpeakSpanishReply={handleSpeakSpanishPhoneReply}
               onSpeakEnglishText={(text) =>
                 speakText(text, resolvedEnglishLocale, true, detectedGender, settings.ttsRate)
+              }
+              onReplayTurn={(t) =>
+                speakText(
+                  t.translatedText,
+                  t.targetLocale,
+                  true,
+                  t.detectedVoiceGender,
+                  settings.ttsRate
+                )
               }
               onStopAudio={handleStopAudio}
               onUploadAudio={(file) => void handleUploadAudio(file)}
