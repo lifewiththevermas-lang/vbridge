@@ -2658,12 +2658,12 @@ export function App(): React.ReactElement {
         </button>
       </footer>
 
-      {/* FLOATING NON-BLOCKING PWA UPDATE PILL (positioned clear of bottom dock) */}
+      {/* FLOATING NON-BLOCKING PWA UPDATE PILL (centered in header gap, clear of all controls) */}
       {swUpdateAvailable && (
         <button
           type="button"
           onClick={() => window.location.reload()}
-          className="fixed top-12 right-3 z-40 h-7 px-2.5 rounded-full bg-teal-500 hover:bg-teal-400 text-slate-950 text-[10px] font-extrabold shadow-xl cursor-pointer inline-flex items-center gap-1"
+          className="fixed top-2 left-1/2 -translate-x-1/2 z-40 h-7 px-2.5 rounded-full bg-teal-500 hover:bg-teal-400 text-slate-950 text-[10px] font-extrabold shadow-xl cursor-pointer inline-flex items-center gap-1"
         >
           <RotateCw className="w-3 h-3" />
           Update • Refresh
