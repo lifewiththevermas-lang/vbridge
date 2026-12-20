@@ -9,6 +9,8 @@ export const es: Translations = {
     enterPhoneTitle: 'Modo llamada',
     installShareAria: 'Instalar o compartir VBridge',
     installShareTitle: 'Instalar / Compartir QR',
+    helpGuideAria: 'Abrir guía de usuario de VBridge',
+    helpGuideTitle: 'Guía de uso',
     toggleThemeAria: 'Cambiar tema',
     lightMode: 'Modo claro',
     darkMode: 'Modo oscuro',
@@ -160,7 +162,12 @@ export const es: Translations = {
     record: 'Grabar',
     upload: 'Subir',
     translate: 'Traducir',
+    translateSub: 'Llamante (ES → EN • Silencio)',
     answer: 'Responder',
+    answerSub: 'Tú (EN → ES • Habla)',
+    playCallIntro: 'Aviso de traductor',
+    callIntroPlayed: 'Aviso reproducido',
+    callDisclosure: 'Traducción con IA activa • Avisa al llamante que su voz se está traduciendo.',
     doneTranslate: 'Listo • Traducir',
     doneSendReply: 'Listo • Enviar',
     listeningStop: 'Listo • Traducir',
@@ -170,8 +177,8 @@ export const es: Translations = {
     captured: 'Capturado',
     send: 'Enviar',
     clear: 'Limpiar',
-    caller: 'Llamante',
-    yourAnswer: 'Tu respuesta',
+    caller: 'LLAMANTE',
+    yourAnswer: 'TÚ',
     replay: 'Repetir',
     copy: 'Copiar',
     copied: 'Copiado',
@@ -210,5 +217,20 @@ export const es: Translations = {
     androidHintSuffix: 'de tu navegador.',
     accessCodeNote:
       'El código de invitación está activo — compártelo con tus amigos para que desbloqueen una sola vez.',
+  },
+  welcomeGuide: {
+    title: 'Bienvenido a VBridge',
+    subtitle: 'Traducción de voz en tiempo real en 3 pasos',
+    closeAria: 'Cerrar guía de uso',
+    step1Title: '1:1 — Conversación diaria',
+    step1Body:
+      'Chat para pláticas completas, Rápido para mercados y taxis, Teléfono para llamadas en altavoz.',
+    step2Title: 'Grupo y Fiesta',
+    step2Body:
+      'Traducción manos libres para mesas, juntas, clases y letras de música en vivo.',
+    step3Title: 'Aviso de voz y privacidad',
+    step3Body:
+      'La traducción con IA es una ayuda en tiempo real—siempre avisa en llamadas que usas traductor y nunca la uses para emergencias médicas o legales.',
+    startBtn: 'Comenzar a traducir',
   },
 };

@@ -7,6 +7,8 @@ export const en = {
     enterPhoneTitle: 'Phone Call Mode',
     installShareAria: 'Install or share VBridge',
     installShareTitle: 'Install / Share QR',
+    helpGuideAria: 'Open VBridge user guide',
+    helpGuideTitle: 'User Guide',
     toggleThemeAria: 'Toggle theme',
     lightMode: 'Light Mode',
     darkMode: 'Dark Mode',
@@ -156,7 +158,12 @@ export const en = {
     record: 'Record',
     upload: 'Upload',
     translate: 'Translate',
+    translateSub: 'Caller (ES → EN • Silent)',
     answer: 'Answer',
+    answerSub: 'You (EN → ES • Speaks)',
+    playCallIntro: 'Play Call Intro',
+    callIntroPlayed: 'Intro played',
+    callDisclosure: 'AI translation active • Let the caller know their voice is being translated.',
     doneTranslate: 'Done • Translate',
     doneSendReply: 'Done • Send Reply',
     listeningStop: 'Done • Translate',
@@ -166,8 +173,8 @@ export const en = {
     captured: 'Captured',
     send: 'Send',
     clear: 'Clear',
-    caller: 'Caller',
-    yourAnswer: 'Your Answer',
+    caller: 'CALLER',
+    yourAnswer: 'YOU',
     replay: 'Replay',
     copy: 'Copy',
     copied: 'Copied',
@@ -206,6 +213,21 @@ export const en = {
     androidHintSuffix: 'menu.',
     accessCodeNote:
       'Invite Access Code is enabled — share the code with invited friends so they can unlock once.',
+  },
+  welcomeGuide: {
+    title: 'Welcome to VBridge',
+    subtitle: 'Real-time voice translation in 3 simple steps',
+    closeAria: 'Close user guide',
+    step1Title: '1:1 — Everyday Talk',
+    step1Body:
+      'Chat for full conversations, Quick for markets & taxis, Phone for live speakerphone calls.',
+    step2Title: 'Group & Party',
+    step2Body:
+      'Hands-free translation for tables, meetings, lectures & live music lyrics.',
+    step3Title: 'Voice & Privacy Note',
+    step3Body:
+      "AI translation is real-time assistance—always announce you're using a translator on calls, and never rely on it for medical or legal emergencies.",
+    startBtn: 'Start Translating',
   },
 };
 

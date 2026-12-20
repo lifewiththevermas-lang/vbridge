@@ -8,6 +8,7 @@ import {
   Headphones,
   HelpCircle,
   Loader2,
+  Megaphone,
   MessageSquareText,
   Mic,
   Paperclip,
@@ -38,6 +39,11 @@ interface QuickPhoneReply {
 }
 
 const PHONE_GUIDE_STORAGE_KEY = 'vbridge_phone_guide_dismissed_v1';
+
+const CALL_INTRO_USTED =
+  'Hola, estoy usando una aplicación de traducción en tiempo real para comunicarme mejor con usted. Por favor hable con calma.';
+const CALL_INTRO_TU =
+  'Hola, estoy usando una app de traducción en tiempo real para entenderte mejor. Habla con calma, por favor.';
 
 const QUICK_PHONE_REPLIES: QuickPhoneReply[] = [
   {
@@ -168,6 +174,19 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
   const [guideForceOpen, setGuideForceOpen] = useState(false);
   const [phoneTypedInput, setPhoneTypedInput] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [introJustPlayed, setIntroJustPlayed] = useState(false);
+
+  const handlePlayCallIntro = () => {
+    const introText = tone === 'formal' ? CALL_INTRO_USTED : CALL_INTRO_TU;
+    onSpeakSpanishReply(introText);
+    setIntroJustPlayed(true);
+  };
+
+  useEffect(() => {
+    if (!introJustPlayed || status === 'speaking') return;
+    const timer = setTimeout(() => setIntroJustPlayed(false), 2400);
+    return () => clearTimeout(timer);
+  }, [introJustPlayed, status]);
 
   const stopVoiceNoteTracks = () => {
     if (voiceNoteTimerRef.current) {
@@ -442,6 +461,14 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
                 </span>
               </li>
             </ol>
+            <button
+              type="button"
+              onClick={handlePlayCallIntro}
+              className="w-full h-9 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/45 text-amber-200 font-bold text-xs inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
+            >
+              <Megaphone className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <span>{introJustPlayed ? t.phone.callIntroPlayed : t.phone.playCallIntro}</span>
+            </button>
           </div>
         )}
 
@@ -611,24 +638,26 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
           </div>
         )}
 
-        {/* Latest Translation Caption */}
+        {/* Latest Translation Caption — crisp CALLER (left/amber) vs YOU (right/teal) */}
         {latestCallerTurn && (
           <div
             className={`rounded-2xl border p-3.5 space-y-1.5 ${
-              latestCallerTurn.speaker === 'en'
-                ? 'border-amber-400/50 vb-local-surface'
-                : 'border-teal-400/50 vb-en-surface'
+              latestCallerTurn.speaker === 'local'
+                ? 'border-amber-400/50 vb-local-surface mr-2'
+                : 'border-teal-400/50 vb-en-surface ml-2'
             }`}
           >
             <div className="flex items-center justify-between gap-2 text-xs">
               <span
-                className={`font-bold uppercase tracking-wider text-[10px] ${
-                  latestCallerTurn.speaker === 'en' ? 'text-amber-300' : 'text-teal-300'
+                className={`inline-flex items-center px-2 py-0.5 rounded-full font-extrabold uppercase tracking-wider text-[10px] border ${
+                  latestCallerTurn.speaker === 'local'
+                    ? 'bg-amber-500/20 text-amber-300 border-amber-400/50'
+                    : 'bg-teal-500/20 text-teal-300 border-teal-400/50'
                 }`}
               >
                 {latestCallerTurn.speaker === 'local' ? t.phone.caller : t.phone.yourAnswer}
               </span>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => onReplayTurn(latestCallerTurn)}
@@ -668,20 +697,59 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
           </div>
         )}
 
-        {/* Rolling Earlier Call Captions */}
+        {/* Rolling Earlier Call Captions — crisp CALLER (left/amber) vs YOU (right/teal) with Replay & Copy */}
         {callerTurns.length > 1 && (
           <div className="space-y-1.5 pt-0.5">
-            {callerTurns.slice(1, 15).map((turn) => (
-              <div
-                key={turn.id}
-                className={`vb-subtle rounded-xl p-2.5 text-xs border-l-4 ${
-                  turn.speaker === 'local' ? 'border-l-amber-400' : 'border-l-teal-400'
-                }`}
-              >
-                <p className="font-bold text-sm break-words">{turn.translatedText}</p>
-                <p className="vb-text-muted break-words mt-0.5">{turn.sourceText}</p>
-              </div>
-            ))}
+            {callerTurns.slice(1, 15).map((turn) => {
+              const isCaller = turn.speaker === 'local';
+              return (
+                <div
+                  key={turn.id}
+                  className={`vb-subtle rounded-xl p-2.5 text-xs border-l-4 space-y-1 ${
+                    isCaller
+                      ? 'border-l-amber-400 mr-3'
+                      : 'border-l-teal-400 ml-3'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`inline-flex items-center px-1.5 py-0.5 rounded-full font-extrabold uppercase tracking-wider text-[9px] border ${
+                        isCaller
+                          ? 'bg-amber-500/15 text-amber-300 border-amber-400/40'
+                          : 'bg-teal-500/15 text-teal-300 border-teal-400/40'
+                      }`}
+                    >
+                      {isCaller ? t.phone.caller : t.phone.yourAnswer}
+                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onReplayTurn(turn)}
+                        aria-label={t.phone.replay}
+                        className="h-6 px-1.5 rounded-md vb-card hover:border-teal-400 inline-flex items-center gap-1 text-[10px] font-bold cursor-pointer"
+                      >
+                        <Volume2 className="w-3 h-3 text-teal-400" />
+                        <span>{t.phone.replay}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopy(turn.id, turn.translatedText)}
+                        aria-label={t.phone.copy}
+                        className="h-6 px-1.5 rounded-md vb-card hover:border-teal-400 inline-flex items-center gap-1 text-[10px] font-bold cursor-pointer"
+                      >
+                        {copiedId === turn.id ? (
+                          <Check className="w-3 h-3 text-emerald-400" />
+                        ) : (
+                          <Copy className="w-3 h-3 vb-text-muted" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                  <p className="font-bold text-sm break-words">{turn.translatedText}</p>
+                  <p className="vb-text-muted break-words">{turn.sourceText}</p>
+                </div>
+              );
+            })}
           </div>
         )}
 
@@ -703,8 +771,8 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
           PINNED BOTTOM CONTROLS (Tight Utility Row + 2 Buttons + Input Dock)
          ================================================================= */}
       <div className="shrink-0 space-y-2 w-full max-w-full min-w-0">
-        {/* Tight Single Row: Echo Guard tiny dot (left) • ? + Replies + Options ▾ (right) */}
-        <div className="h-7 px-1 flex items-center justify-between gap-2 min-w-0">
+        {/* Tight Single Row: Echo Guard dot + 1-Tap Play Call Intro (left) • ? + Replies + Options ▾ (right) */}
+        <div className="h-7 px-0.5 flex items-center justify-between gap-1.5 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0">
             <span
               title={isEchoGuard ? t.phone.echoGuardActive : t.phone.echoGuardReady}
@@ -713,31 +781,40 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
                 isEchoGuard ? 'bg-indigo-400 animate-pulse' : 'bg-emerald-400/75'
               }`}
             />
-            {status === 'speaking' && (
+            {status === 'speaking' ? (
               <button
                 type="button"
                 onClick={onStopAudio}
-                className="h-6 px-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                className="h-6 px-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
               >
                 <Square className="w-2.5 h-2.5 fill-current" />
                 {t.phone.stop}
               </button>
-            )}
-            {recordingVoiceNote && (
+            ) : recordingVoiceNote ? (
               <button
                 type="button"
                 onClick={() => void handleToggleRecordVoiceNote()}
-                className="h-6 px-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer tabular-nums"
+                className="h-6 px-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer tabular-nums shrink-0"
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
                 {t.phone.stopNote} ({formatTimer(voiceNoteSec)})
               </button>
-            )}
-            {audioBusy && (
-              <span className="text-[10px] font-semibold text-indigo-300 inline-flex items-center gap-1">
-                <Loader2 className="w-3 h-3 animate-spin" />
+            ) : audioBusy ? (
+              <span className="text-[10px] font-semibold text-indigo-300 inline-flex items-center gap-1 truncate">
+                <Loader2 className="w-3 h-3 animate-spin shrink-0" />
                 {t.phone.analyzing}
               </span>
+            ) : (
+              <button
+                type="button"
+                onClick={handlePlayCallIntro}
+                className="h-6 px-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-200 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer min-w-0 truncate"
+              >
+                <Megaphone className="w-3 h-3 text-amber-300 shrink-0" />
+                <span className="truncate">
+                  {introJustPlayed ? t.phone.callIntroPlayed : t.phone.playCallIntro}
+                </span>
+              </button>
             )}
           </div>
 
@@ -921,53 +998,69 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
           </div>
         )}
 
-        {/* STRICTLY 2 BIG SIDE-BY-SIDE BUTTONS: Translate | Answer */}
-        <div className="grid grid-cols-2 gap-2.5 w-full max-w-full min-w-0">
-          <button
-            type="button"
-            onClick={onToggleCallerMic}
-            aria-pressed={isListeningCaller}
-            className={`h-14 min-w-0 px-3 rounded-2xl font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-md active:scale-[0.98] transition cursor-pointer ${
-              isListeningCaller
-                ? 'bg-rose-600 hover:bg-rose-500 text-white'
-                : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
-            }`}
-          >
-            {isListeningCaller ? (
-              <>
-                <span className="w-2.5 h-2.5 rounded-full bg-white animate-pulse shrink-0" />
-                <span className="truncate text-xs sm:text-sm">{t.phone.listeningStop}</span>
-              </>
-            ) : (
-              <>
-                <Headphones className="w-4 h-4 shrink-0" />
-                <span className="truncate">{t.phone.translate}</span>
-              </>
-            )}
-          </button>
+        {/* STRICTLY 2 BIG SIDE-BY-SIDE BUTTONS: Translate | Answer (with crisp role micro-subtitles) */}
+        <div className="space-y-1 w-full max-w-full min-w-0">
+          <div className="grid grid-cols-2 gap-2.5 w-full max-w-full min-w-0">
+            <button
+              type="button"
+              onClick={onToggleCallerMic}
+              aria-pressed={isListeningCaller}
+              className={`h-14 min-w-0 px-2.5 rounded-2xl font-extrabold inline-flex flex-col items-center justify-center shadow-md active:scale-[0.98] transition cursor-pointer ${
+                isListeningCaller
+                  ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                  : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+              }`}
+            >
+              {isListeningCaller ? (
+                <span className="inline-flex items-center gap-1.5 max-w-full">
+                  <span className="w-2.5 h-2.5 rounded-full bg-white animate-pulse shrink-0" />
+                  <span className="truncate text-xs sm:text-sm">{t.phone.listeningStop}</span>
+                </span>
+              ) : (
+                <>
+                  <span className="inline-flex items-center gap-1.5 text-sm leading-tight max-w-full">
+                    <Headphones className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{t.phone.translate}</span>
+                  </span>
+                  <span className="text-[9.5px] sm:text-[10px] font-semibold opacity-80 leading-tight truncate max-w-full mt-0.5">
+                    {t.phone.translateSub}
+                  </span>
+                </>
+              )}
+            </button>
 
-          <button
-            type="button"
-            onClick={onToggleEnglishReplyMic}
-            aria-pressed={isSpeakingAnswer}
-            className={`h-14 min-w-0 px-3 rounded-2xl font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-md active:scale-[0.98] transition cursor-pointer ${
-              isSpeakingAnswer
-                ? 'bg-rose-600 hover:bg-rose-500 text-white'
-                : 'bg-teal-500 hover:bg-teal-400 text-slate-950'
-            }`}
-          >
-            {isSpeakingAnswer ? (
-              <>
-                <span className="w-2.5 h-2.5 rounded-full bg-white animate-pulse shrink-0" />
-                <span className="truncate text-xs sm:text-sm">{t.phone.speakingSend}</span>
-              </>
-            ) : (
-              <>
-                <Mic className="w-4 h-4 shrink-0" />
-                <span className="truncate">{t.phone.answer}</span>
-              </>
-            )}
-          </button>
+            <button
+              type="button"
+              onClick={onToggleEnglishReplyMic}
+              aria-pressed={isSpeakingAnswer}
+              className={`h-14 min-w-0 px-2.5 rounded-2xl font-extrabold inline-flex flex-col items-center justify-center shadow-md active:scale-[0.98] transition cursor-pointer ${
+                isSpeakingAnswer
+                  ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                  : 'bg-teal-500 hover:bg-teal-400 text-slate-950'
+              }`}
+            >
+              {isSpeakingAnswer ? (
+                <span className="inline-flex items-center gap-1.5 max-w-full">
+                  <span className="w-2.5 h-2.5 rounded-full bg-white animate-pulse shrink-0" />
+                  <span className="truncate text-xs sm:text-sm">{t.phone.speakingSend}</span>
+                </span>
+              ) : (
+                <>
+                  <span className="inline-flex items-center gap-1.5 text-sm leading-tight max-w-full">
+                    <Mic className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{t.phone.answer}</span>
+                  </span>
+                  <span className="text-[9.5px] sm:text-[10px] font-semibold opacity-80 leading-tight truncate max-w-full mt-0.5">
+                    {t.phone.answerSub}
+                  </span>
+                </>
+              )}
+            </button>
+          </div>
+
+          <p className="text-[9.5px] sm:text-[10px] vb-text-muted text-center truncate px-1">
+            {t.phone.callDisclosure}
+          </p>
         </div>
 
         {/* Simple Text Input Bar with subtle Paperclip audio upload button (16px text-base prevents iOS auto-zoom) */}

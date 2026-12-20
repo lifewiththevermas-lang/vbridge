@@ -7,6 +7,7 @@ import {
   Copy,
   Eye,
   EyeOff,
+  HelpCircle,
   History,
   KeyRound,
   Loader2,
@@ -72,6 +73,10 @@ import {
   InstallShareModal,
 } from './components/InstallShareModal';
 import {
+  WELCOME_GUIDE_STORAGE_KEY,
+  WelcomeGuideModal,
+} from './components/WelcomeGuideModal';
+import {
   AccessCodeGate,
   getActiveAccessCode,
   getAdminAccessCode,
@@ -136,6 +141,21 @@ function checkIsAdminRoute(): boolean {
 
 export function App(): React.ReactElement {
   const { lang: uiLang, setLang: setUiLang, t } = useLanguage();
+  const [welcomeGuideOpen, setWelcomeGuideOpen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(WELCOME_GUIDE_STORAGE_KEY) !== 'true';
+    } catch {
+      return false;
+    }
+  });
+  const handleCloseWelcomeGuide = () => {
+    setWelcomeGuideOpen(false);
+    try {
+      window.localStorage.setItem(WELCOME_GUIDE_STORAGE_KEY, 'true');
+    } catch {
+      // ignore storage errors
+    }
+  };
   // Authentication & Hidden Admin Route Guard
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(() =>
     authService.getCurrentUser()
@@ -591,6 +611,24 @@ export function App(): React.ReactElement {
         setLastAdapter(result.adapter);
 
         setTurns((prev) => {
+          // Deduplicate accidental consecutive identical short captures in Phone Mode
+          if (cur.appMode === 'phone_call' && prev.length > 0) {
+            const latest = prev[0];
+            const normalizeShort = (s: string) =>
+              s
+                .toLowerCase()
+                .replace(/[^\p{L}\p{N}\s]/gu, '')
+                .replace(/\s+/g, ' ')
+                .trim();
+            if (
+              latest.speaker === turn.speaker &&
+              turn.timestamp - latest.timestamp < 12000 &&
+              turn.sourceText.length <= 45 &&
+              normalizeShort(latest.sourceText) === normalizeShort(turn.sourceText)
+            ) {
+              return prev;
+            }
+          }
           const next = [turn, ...prev].slice(0, 50);
           persistHistory(next);
           return next;
@@ -1991,10 +2029,20 @@ export function App(): React.ReactElement {
 
           <button
             type="button"
+            onClick={() => setWelcomeGuideOpen(true)}
+            aria-label={t.app.helpGuideAria}
+            title={t.app.helpGuideTitle}
+            className="h-8 w-8 sm:h-9 sm:w-9 inline-flex items-center justify-center rounded-xl vb-card hover:border-teal-500/60 cursor-pointer"
+          >
+            <HelpCircle className="w-4 h-4 vb-text-secondary" />
+          </button>
+
+          <button
+            type="button"
             onClick={() => setInstallModalOpen(true)}
             aria-label={t.app.installShareAria}
             title={t.app.installShareTitle}
-            className="h-9 w-9 inline-flex items-center justify-center rounded-xl vb-card hover:border-teal-500/60 cursor-pointer"
+            className="h-8 w-8 sm:h-9 sm:w-9 inline-flex items-center justify-center rounded-xl vb-card hover:border-teal-500/60 cursor-pointer"
           >
             <QrCode className="w-4 h-4 text-teal-400" />
           </button>
@@ -2006,7 +2054,7 @@ export function App(): React.ReactElement {
             }
             aria-label={t.app.toggleThemeAria}
             title={settings.theme === 'dark' ? t.app.lightMode : t.app.darkMode}
-            className="h-9 w-9 inline-flex items-center justify-center rounded-xl vb-card hover:border-teal-500/60 cursor-pointer"
+            className="h-8 w-8 sm:h-9 sm:w-9 inline-flex items-center justify-center rounded-xl vb-card hover:border-teal-500/60 cursor-pointer"
           >
             {settings.theme === 'dark' ? (
               <Sun className="w-4 h-4 text-amber-400" />
@@ -2020,7 +2068,7 @@ export function App(): React.ReactElement {
             onClick={() => setSettingsOpen(true)}
             aria-label={t.app.settingsAria}
             title={t.app.settingsTitle}
-            className="h-9 w-9 inline-flex items-center justify-center rounded-xl vb-card hover:border-teal-500/60 cursor-pointer"
+            className="h-8 w-8 sm:h-9 sm:w-9 inline-flex items-center justify-center rounded-xl vb-card hover:border-teal-500/60 cursor-pointer"
           >
             <Settings className="w-4 h-4 vb-text-secondary" />
           </button>
@@ -3387,6 +3435,7 @@ export function App(): React.ReactElement {
           </div>
         </div>
       )}
+      <WelcomeGuideModal open={welcomeGuideOpen} onClose={handleCloseWelcomeGuide} />
       <InstallShareModal
         open={installModalOpen}
         onClose={() => setInstallModalOpen(false)}
