@@ -666,39 +666,73 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
 
             <section className="vb-card rounded-2xl p-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-base font-extrabold">Pending Password Reset Requests</h2>
-                <span className="text-xs font-bold vb-text-muted">
-                  {pendingResets.length} pending
+                <div>
+                  <h2 className="text-base font-extrabold">Password Reset Audit Log</h2>
+                  <p className="text-[11px] vb-text-muted">
+                    Automated email reset links are tracked automatically. Manual temporary
+                    passwords remain available as an emergency fallback.
+                  </p>
+                </div>
+                <span className="text-xs font-bold vb-text-muted shrink-0">
+                  {resetRequests.length} logged • {pendingResets.length} open
                 </span>
               </div>
 
-              {pendingResets.length === 0 ? (
+              {resetRequests.length === 0 ? (
                 <p className="text-xs vb-text-muted py-3">
-                  No pending password reset requests right now.
+                  No password reset events logged yet.
                 </p>
               ) : (
-                <div className="space-y-2">
-                  {pendingResets.map((req) => (
-                    <div
-                      key={req.id}
-                      className="vb-subtle rounded-xl p-3 flex flex-wrap items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-sm font-bold break-all">{req.email}</div>
-                        <div className="text-[11px] vb-text-muted">
-                          Requested {new Date(req.requestedAt).toLocaleString()}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void handleIssueForEmail(req.email)}
-                        className="min-h-[40px] rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs px-3.5 cursor-pointer inline-flex items-center gap-1.5"
+                <div className="space-y-2 max-h-80 overflow-y-auto pr-0.5">
+                  {resetRequests.slice(0, 25).map((req) => {
+                    const isCompleted = req.status === 'resolved';
+                    const isAuto = req.mode === 'auto_email';
+                    const timeStr = new Date(
+                      isCompleted && req.resolvedAt ? req.resolvedAt : req.requestedAt
+                    ).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+                    return (
+                      <div
+                        key={req.id}
+                        className="vb-subtle rounded-xl p-3 flex flex-wrap items-center justify-between gap-2"
                       >
-                        <KeyRound className="w-3.5 h-3.5" />
-                        Issue Temp Password
-                      </button>
-                    </div>
-                  ))}
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm font-bold break-all">{req.email}</span>
+                            {isCompleted ? (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">
+                                Completed
+                              </span>
+                            ) : isAuto ? (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-teal-500/20 text-teal-300 border border-teal-400/40">
+                                Auto-reset link sent
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500/20 text-amber-300 border border-amber-400/40">
+                                Pending (Fallback)
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] vb-text-muted">
+                            {isCompleted
+                              ? `${req.resolvedBy === 'Auto-Reset' ? 'Auto-reset completed' : `Resolved by ${req.resolvedBy || 'Admin'}`} • ${timeStr}`
+                              : `${isAuto ? 'Auto-reset link sent' : 'Manual fallback requested'} • ${timeStr}`}
+                          </div>
+                        </div>
+
+                        {!isCompleted && (
+                          <button
+                            type="button"
+                            onClick={() => void handleIssueForEmail(req.email)}
+                            title="Emergency fallback: issue a manual temporary password"
+                            className="min-h-[36px] rounded-xl vb-card hover:border-amber-400 text-amber-300 border border-amber-400/40 font-bold text-[11px] px-3 cursor-pointer inline-flex items-center gap-1.5 shrink-0"
+                          >
+                            <KeyRound className="w-3.5 h-3.5" />
+                            Issue Temp Password
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </section>

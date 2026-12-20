@@ -144,6 +144,12 @@ function checkIsAdminRoute(): boolean {
   );
 }
 
+function getResetTokenFromUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  const token = new URLSearchParams(window.location.search).get('resetToken');
+  return token && token.trim().length > 0 ? token.trim() : null;
+}
+
 export function App(): React.ReactElement {
   const { lang: uiLang, setLang: setUiLang, t } = useLanguage();
   const [welcomeGuideOpen, setWelcomeGuideOpen] = useState<boolean>(() => {
@@ -166,6 +172,15 @@ export function App(): React.ReactElement {
     authService.getCurrentUser()
   );
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(checkIsAdminRoute);
+  const [resetTokenParam, setResetTokenParam] = useState<string | null>(getResetTokenFromUrl);
+  const handleResetTokenComplete = () => {
+    setResetTokenParam(null);
+    if (typeof window !== 'undefined' && window.location.search.includes('resetToken')) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('resetToken');
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    }
+  };
   const [isMasterAdmin, setIsMasterAdmin] = useState<boolean>(
     () => authService.getAdminSession()?.username === MASTER_ADMIN_USERNAME
   );
@@ -2043,12 +2058,14 @@ export function App(): React.ReactElement {
     );
   }
 
-  if (!currentUser) {
+  if (resetTokenParam || !currentUser) {
     return (
       <AuthScreen
         onAuthenticated={handleAuthenticated}
         onOpenAdmin={handleOpenAdmin}
         defaultAccent={settings.englishAccent}
+        initialResetToken={resetTokenParam}
+        onResetComplete={handleResetTokenComplete}
       />
     );
   }

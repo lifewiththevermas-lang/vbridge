@@ -74,9 +74,11 @@ interface AuthScreenProps {
   onAuthenticated: (user: AuthUser) => void;
   onOpenAdmin: () => void;
   defaultAccent: EnglishAccent;
+  initialResetToken?: string | null;
+  onResetComplete?: () => void;
 }
 
-type AuthTab = 'signin' | 'signup' | 'forgot';
+type AuthTab = 'signin' | 'signup' | 'forgot' | 'reset_confirm';
 
 const ACCENT_OPTIONS: DropdownOption<EnglishAccent>[] = ENGLISH_ACCENT_OPTIONS.map((o) => ({
   value: o.value,
@@ -89,9 +91,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   onAuthenticated,
   onOpenAdmin,
   defaultAccent,
+  initialResetToken = null,
+  onResetComplete,
 }) => {
   const { t } = useLanguage();
-  const [tab, setTab] = useState<AuthTab>('signin');
+  const [tab, setTab] = useState<AuthTab>(() =>
+    initialResetToken ? 'reset_confirm' : 'signin'
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lockoutSec, setLockoutSec] = useState<number>(() =>
@@ -118,11 +124,19 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [voiceProfileOptIn, setVoiceProfileOptIn] = useState(false);
   const [acceptedDisclaimer, setAcceptedDisclaimer] = useState(false);
 
-  // Forgot Password state
+  // Forgot Password & Automated Reset state
   const [forgotEmail, setForgotEmail] = useState('');
-  const [forgotDone, setForgotDone] = useState(false);
+  const [forgotDone, setForgotDone] = useState<{
+    mode: 'auto_email' | 'admin_fallback';
+    message: string;
+  } | null>(null);
+  const [resetNewPass, setResetNewPass] = useState('');
+  const [resetConfirmPass, setResetConfirmPass] = useState('');
+  const [showResetPass, setShowResetPass] = useState(false);
+  const [resetSuccess, setResetSuccess] = useState(false);
 
   const strength = evaluatePasswordStrength(signUpPassword);
+  const resetStrength = evaluatePasswordStrength(resetNewPass);
   const signInEmailCheck = analyzeEmail(signInEmail);
   const signUpEmailCheck = analyzeEmail(signUpEmail);
 
@@ -160,7 +174,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   const switchTab = (next: AuthTab) => {
     setError(null);
-    setForgotDone(false);
+    setForgotDone(null);
     setTab(next);
   };
 
@@ -222,8 +236,128 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
     setBusy(true);
     try {
-      await resetRequestService.createRequest(email);
-      setForgotDone(true);
+      const resp = await fetch('/api/request-reset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email }),
+      });
+
+      if (resp.status === 429 || resp.status === 400) {
+        const errData = (await resp.json().catch(() => ({}))) as { error?: string };
+        setError(errData.error || 'Could not process reset request.');
+        return;
+      }
+
+      if (resp.ok) {
+        const data = (await resp.json().catch(() => ({}))) as {
+          sent?: boolean;
+          fallback?: string;
+          message?: string;
+        };
+        if (data.sent) {
+          await resetRequestService.createRequest(email, 'auto_email');
+          setForgotDone({
+            mode: 'auto_email',
+            message:
+              data.message ||
+              'If an account exists for that email, a reset link has been sent.',
+          });
+          return;
+        }
+        // Graceful fallback when RESEND_API_KEY is not configured yet
+        await resetRequestService.createRequest(email, 'admin_fallback');
+        setForgotDone({
+          mode: 'admin_fallback',
+          message:
+            data.message ||
+            'Your reset request has been logged for the Master Admin. Please contact your administrator to receive a temporary password.',
+        });
+        return;
+      }
+
+      // Local static preview fallback
+      await resetRequestService.createRequest(email, 'admin_fallback');
+      setForgotDone({
+        mode: 'admin_fallback',
+        message:
+          'Your reset request has been logged for the Master Admin. Please contact your administrator to receive a temporary password.',
+      });
+    } catch {
+      await resetRequestService.createRequest(email, 'admin_fallback');
+      setForgotDone({
+        mode: 'admin_fallback',
+        message:
+          'Your reset request has been logged for the Master Admin. Please contact your administrator to receive a temporary password.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmResetSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!initialResetToken) {
+      setError('Reset link is missing or invalid.');
+      return;
+    }
+    if (resetNewPass.length < 8) {
+      setError('Password must be at least 8 characters long.');
+      return;
+    }
+    if (resetNewPass !== resetConfirmPass) {
+      setError('Passwords do not match.');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const resp = await fetch('/api/confirm-reset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          token: initialResetToken,
+          newPassword: resetNewPass,
+        }),
+      });
+
+      const data = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        email?: string;
+        tokenHash?: string;
+        error?: string;
+      };
+
+      if (!resp.ok || !data.ok || !data.email) {
+        setError(data.error || 'This reset link is invalid, expired, or has already been used.');
+        return;
+      }
+
+      if (data.tokenHash && resetRequestService.isTokenHashUsed(data.tokenHash)) {
+        setError('This reset link has already been used. Please request a new one.');
+        return;
+      }
+
+      const localRes = await authService.completeAutomatedPasswordReset(
+        data.email,
+        resetNewPass
+      );
+      if (!localRes.ok) {
+        setError(localRes.error);
+        return;
+      }
+
+      if (data.tokenHash) {
+        resetRequestService.markTokenHashUsed(data.tokenHash);
+      }
+      resetRequestService.markAutoResetCompleted(data.email);
+      setSignInEmail(data.email);
+      setResetNewPass('');
+      setResetConfirmPass('');
+      setResetSuccess(true);
+      onResetComplete?.();
+    } catch {
+      setError('Could not verify reset link right now. Please try again.');
     } finally {
       setBusy(false);
     }
@@ -260,7 +394,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
         {/* Auth Card */}
         <section className="vb-card rounded-3xl p-5 sm:p-6 shadow-2xl space-y-5">
-          {tab !== 'forgot' && (
+          {tab !== 'forgot' && tab !== 'reset_confirm' && (
             <div
               role="tablist"
               aria-label="Account options"
@@ -637,7 +771,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <h2 className="text-lg font-extrabold">Reset Password</h2>
                 </div>
                 <p className="text-xs vb-text-secondary leading-relaxed">
-                  Enter your registered email to notify the Master Admin for a temporary password.
+                  Enter your registered email and we&apos;ll send a secure, single-use reset link
+                  (expires in 15 minutes).
                 </p>
               </div>
 
@@ -645,12 +780,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 <div className="rounded-2xl border border-emerald-500/45 bg-emerald-500/12 p-4 space-y-2 text-xs text-emerald-200">
                   <div className="flex items-center gap-2 font-bold text-sm">
                     <CheckCircle2 className="w-5 h-5 shrink-0" />
-                    Request Logged
+                    {forgotDone.mode === 'auto_email' ? 'Check Your Email' : 'Request Logged'}
                   </div>
-                  <p className="leading-relaxed">
-                    Your reset request has been logged for the Master Admin. Please contact your
-                    administrator to receive a temporary password.
-                  </p>
+                  <p className="leading-relaxed">{forgotDone.message}</p>
                 </div>
               ) : (
                 <form onSubmit={(e) => void handleForgotSubmit(e)} className="space-y-3.5">
@@ -667,8 +799,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       required
                       value={forgotEmail}
                       onChange={(e) => setForgotEmail(e.target.value)}
+                      onBlur={() => setForgotEmail((v) => v.trim())}
                       placeholder="you@example.com"
-                      className="w-full min-h-[48px] rounded-xl vb-subtle px-3.5 text-sm outline-none focus:border-teal-500"
+                      className="w-full min-h-[48px] rounded-xl vb-subtle px-3.5 text-base sm:text-sm outline-none focus:border-teal-500"
                     />
                   </div>
                   <button
@@ -676,7 +809,139 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     disabled={busy}
                     className="w-full min-h-[50px] rounded-2xl bg-amber-500 hover:bg-amber-400 disabled:opacity-45 text-slate-950 font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-lg transition cursor-pointer"
                   >
-                    {busy ? 'Submitting...' : 'Request Password Reset'}
+                    {busy ? 'Sending...' : 'Send Reset Link'}
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
+
+          {/* ---- SET NEW PASSWORD (?resetToken=...) ---- */}
+          {tab === 'reset_confirm' && (
+            <div className="space-y-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <KeyRound className="w-5 h-5 text-teal-400" />
+                  <h2 className="text-lg font-extrabold">Set New Password</h2>
+                </div>
+                <p className="text-xs vb-text-secondary leading-relaxed">
+                  Choose a strong new password for your VBridge account.
+                </p>
+              </div>
+
+              {resetSuccess ? (
+                <div className="space-y-3">
+                  <div className="rounded-2xl border border-emerald-500/45 bg-emerald-500/12 p-4 space-y-2 text-xs text-emerald-200">
+                    <div className="flex items-center gap-2 font-bold text-sm">
+                      <CheckCircle2 className="w-5 h-5 shrink-0" />
+                      Password Updated
+                    </div>
+                    <p className="leading-relaxed">
+                      Your password has been reset cleanly. You can sign in now with your new
+                      password.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => switchTab('signin')}
+                    className="w-full min-h-[50px] rounded-2xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-extrabold text-sm cursor-pointer shadow-lg"
+                  >
+                    Sign In Now
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={(e) => void handleConfirmResetSubmit(e)} className="space-y-3.5">
+                  <div>
+                    <label
+                      htmlFor="reset-new-password"
+                      className="block text-xs font-bold uppercase tracking-wider vb-text-muted mb-1"
+                    >
+                      New Password (min 8 characters)
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="reset-new-password"
+                        type={showResetPass ? 'text' : 'password'}
+                        required
+                        minLength={8}
+                        value={resetNewPass}
+                        onChange={(e) => setResetNewPass(e.target.value)}
+                        placeholder="Create a strong password"
+                        autoComplete="new-password"
+                        className="w-full min-h-[46px] rounded-xl vb-subtle pl-3.5 pr-11 text-base sm:text-sm outline-none focus:border-teal-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowResetPass((s) => !s)}
+                        aria-label={showResetPass ? 'Hide password' : 'Show password'}
+                        className="absolute right-1 top-1/2 -translate-y-1/2 min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg vb-text-muted cursor-pointer"
+                      >
+                        {showResetPass ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                    {resetNewPass.length > 0 && (
+                      <div className="mt-1.5 space-y-1">
+                        <div className="grid grid-cols-4 gap-1">
+                          {[1, 2, 3, 4].map((idx) => (
+                            <span
+                              key={idx}
+                              className={`h-1.5 rounded-full transition ${
+                                idx <= resetStrength.score
+                                  ? strengthColors[resetStrength.score]
+                                  : 'bg-slate-700'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                        <div className="text-[11px] vb-text-muted">
+                          Strength:{' '}
+                          <strong className="vb-text-secondary">{resetStrength.label}</strong>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="reset-confirm-password"
+                      className="block text-xs font-bold uppercase tracking-wider vb-text-muted mb-1"
+                    >
+                      Confirm New Password
+                    </label>
+                    <input
+                      id="reset-confirm-password"
+                      type={showResetPass ? 'text' : 'password'}
+                      required
+                      minLength={8}
+                      value={resetConfirmPass}
+                      onChange={(e) => setResetConfirmPass(e.target.value)}
+                      placeholder="Re-enter new password"
+                      autoComplete="new-password"
+                      className="w-full min-h-[46px] rounded-xl vb-subtle px-3.5 text-base sm:text-sm outline-none focus:border-teal-500"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={busy || resetNewPass.length < 8 || resetNewPass !== resetConfirmPass}
+                    className="w-full min-h-[50px] rounded-2xl bg-teal-500 hover:bg-teal-400 disabled:opacity-45 text-slate-950 font-extrabold text-sm cursor-pointer shadow-lg"
+                  >
+                    {busy ? 'Updating Password...' : 'Save New Password'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onResetComplete?.();
+                      switchTab('signin');
+                    }}
+                    className="w-full text-xs font-semibold vb-text-muted hover:text-teal-300 cursor-pointer py-1"
+                  >
+                    Cancel &amp; return to Sign In
                   </button>
                 </form>
               )}
@@ -684,7 +949,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           )}
 
           {/* ---- SINGLE CLEAN GUEST BUTTON ---- */}
-          {tab !== 'forgot' && (
+          {tab !== 'forgot' && tab !== 'reset_confirm' && (
             <div className="border-t border-slate-700/60 pt-4">
               <button
                 type="button"

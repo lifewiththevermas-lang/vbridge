@@ -270,6 +270,34 @@ class AuthService {
     }
   }
 
+  async completeAutomatedPasswordReset(
+    email: string,
+    newPassword: string
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    const normalized = email.trim().toLowerCase();
+    if (newPassword.length < 8) {
+      return { ok: false, error: 'Password must be at least 8 characters long.' };
+    }
+    const users = this.getUsers();
+    const idx = users.findIndex((u) => u.email.toLowerCase() === normalized);
+    if (idx === -1) {
+      // Account may be on another device or not yet registered locally; still treat server confirmation cleanly
+      return { ok: true };
+    }
+    const salt = generateRandomSaltHex(16);
+    const hash = await hashPasswordWithSalt(newPassword, salt);
+    users[idx] = {
+      ...users[idx],
+      passwordSalt: salt,
+      passwordHash: hash,
+      mustChangePassword: false,
+      lastActiveAt: Date.now(),
+    };
+    this.saveUsers(users);
+    clearLockout(KEYS.LOCKOUT);
+    return { ok: true };
+  }
+
   // ---- Sign Up / Sign In / Guest ----
   async registerUser(input: {
     fullName: string;
