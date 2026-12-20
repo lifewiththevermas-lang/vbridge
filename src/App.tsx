@@ -219,6 +219,7 @@ export function App(): React.ReactElement {
   const partyStallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Phone Call Mode State
+  const [phoneDirection, setPhoneDirection] = useState<'auto' | 'es_to_en' | 'en_to_es'>('auto');
   const [autoTranslateCaller, setAutoTranslateCaller] = useState(true);
   const [audioResult, setAudioResult] = useState<AudioTranslationResult | null>(null);
   const [audioBusy, setAudioBusy] = useState(false);
@@ -297,6 +298,7 @@ export function App(): React.ReactElement {
     groupFeedPaused,
     groupAudioEnabled,
     autoTranslateCaller,
+    phoneDirection,
     currentUser,
     isMasterAdmin,
   });
@@ -312,6 +314,7 @@ export function App(): React.ReactElement {
     groupFeedPaused,
     groupAudioEnabled,
     autoTranslateCaller,
+    phoneDirection,
     currentUser,
     isMasterAdmin,
   };
@@ -612,12 +615,19 @@ export function App(): React.ReactElement {
             : prev
         );
 
+        // Smart Phone Call Mode audio: Spanish detected -> silent English captions;
+        // English detected -> speak crisp Mexican Spanish into call with Echo Guard!
         const shouldSpeak =
-          cur.appMode === 'face_to_face' && cur.scenario === 'group'
-            ? cur.groupAudioEnabled && !options.skipAutoSpeak
-            : cur.settings.autoSpeak && !options.skipAutoSpeak;
+          cur.appMode === 'phone_call'
+            ? result.resolvedTargetLocale === 'es-MX' && !options.skipAutoSpeak
+            : cur.appMode === 'face_to_face' && cur.scenario === 'group'
+              ? cur.groupAudioEnabled && !options.skipAutoSpeak
+              : cur.settings.autoSpeak && !options.skipAutoSpeak;
 
         if (shouldSpeak) {
+          if (audioPipelineRef.current?.isRunning()) {
+            audioPipelineRef.current.notifyTtsStart();
+          }
           speakText(
             result.translatedText,
             result.resolvedTargetLocale,
@@ -726,8 +736,8 @@ export function App(): React.ReactElement {
       onSpeechChunk: (text, isFinal, confidence) => {
         const cur = stateRef.current;
 
-        // Phone Call Mode: continuous incoming es-MX caller buffer + optional 1.5s pause auto-translate
-        if (cur.appMode === 'phone_call' && cur.activeSpeaker === 'local') {
+        // Phone Call Mode: continuous incoming/auto buffer + optional 1.5s pause auto-translate
+        if (cur.appMode === 'phone_call') {
           if (isFinal) {
             interimTextRef.current = '';
             setInterimText('');
@@ -742,7 +752,7 @@ export function App(): React.ReactElement {
             callerPauseTimerRef.current = null;
           }
 
-          if (cur.autoTranslateCaller) {
+          if (cur.autoTranslateCaller && cur.phoneDirection !== 'en_to_es') {
             callerPauseTimerRef.current = setTimeout(() => {
               callerPauseTimerRef.current = null;
               const combined = `${committedBufferRef.current} ${interimTextRef.current}`
@@ -753,11 +763,12 @@ export function App(): React.ReactElement {
               interimTextRef.current = '';
               setCommittedBuffer('');
               setInterimText('');
+              const isAuto = cur.phoneDirection === 'auto';
               void executeTranslation(combined, {
-                speakerOverride: 'local',
-                autoDetect: false,
+                speakerOverride: isAuto ? null : 'local',
+                autoDetect: isAuto,
                 detectedVoiceGender: detectedGenderRef.current,
-                skipAutoSpeak: true,
+                skipAutoSpeak: false,
               });
             }, 1500);
           }
@@ -1462,6 +1473,57 @@ export function App(): React.ReactElement {
     if (!started) setActiveSpeaker(null);
   };
 
+  const handleTogglePhoneUnifiedMic = (dir: 'auto' | 'es_to_en' | 'en_to_es') => {
+    const isPhoneListening =
+      status === 'listening' || status === 'echo_guard' || Boolean(audioPipelineRef.current?.isRunning());
+
+    if (isPhoneListening) {
+      if (callerPauseTimerRef.current) {
+        clearTimeout(callerPauseTimerRef.current);
+        callerPauseTimerRef.current = null;
+      }
+      const combined = `${committedBufferRef.current} ${interimTextRef.current}`
+        .replace(/\s+/g, ' ')
+        .trim();
+      const capturedGender = detectedGenderRef.current;
+      audioPipelineRef.current?.stop();
+      setActiveSpeaker(null);
+      if (dir === 'en_to_es' && combined) {
+        clearSpeechBuffer();
+        void executeTranslation(combined, {
+          speakerOverride: 'en',
+          autoDetect: false,
+          detectedVoiceGender: capturedGender,
+          skipAutoSpeak: false,
+        });
+      } else {
+        commitPendingInterim();
+      }
+      return;
+    }
+
+    if (callerPauseTimerRef.current) {
+      clearTimeout(callerPauseTimerRef.current);
+      callerPauseTimerRef.current = null;
+    }
+    setNotice(null);
+    if (!ttsService.isUnlocked()) {
+      ttsService.unlockAudio(false);
+    }
+    setAudioUnlocked(true);
+    ttsService.stop();
+    audioPipelineRef.current?.stop();
+    clearSpeechBuffer();
+
+    const speakerSide: SpeakerSide = dir === 'en_to_es' ? 'en' : 'local';
+    const sttLocale: LocaleCode = dir === 'en_to_es' ? resolvedEnglishLocale : 'es-MX';
+    bufferSpeakerRef.current = speakerSide;
+    setBufferSpeaker(speakerSide);
+    setActiveSpeaker(speakerSide);
+    const started = audioPipelineRef.current?.start(sttLocale);
+    if (!started) setActiveSpeaker(null);
+  };
+
   const handleTranslateCallerNow = async () => {
     if (callerPauseTimerRef.current) {
       clearTimeout(callerPauseTimerRef.current);
@@ -1470,10 +1532,9 @@ export function App(): React.ReactElement {
     const combined = `${committedBufferRef.current} ${interimTextRef.current}`
       .replace(/\s+/g, ' ')
       .trim();
-    const isEnglishReply = bufferSpeakerRef.current === 'en' || activeSpeaker === 'en';
     const capturedGender = detectedGenderRef.current;
     if (!combined || isTranslating) return;
-    if (isEnglishReply) {
+    if (phoneDirection === 'en_to_es') {
       audioPipelineRef.current?.stop();
       setActiveSpeaker(null);
     }
@@ -1481,17 +1542,18 @@ export function App(): React.ReactElement {
     interimTextRef.current = '';
     setCommittedBuffer('');
     setInterimText('');
+    const isAuto = phoneDirection === 'auto';
     await executeTranslation(combined, {
-      speakerOverride: isEnglishReply ? 'en' : 'local',
-      autoDetect: false,
+      speakerOverride: isAuto ? null : phoneDirection === 'en_to_es' ? 'en' : 'local',
+      autoDetect: isAuto,
       detectedVoiceGender: capturedGender,
-      skipAutoSpeak: !isEnglishReply,
+      skipAutoSpeak: false,
     });
   };
 
   const handleTranslateTypedInCall = async (
     text: string,
-    direction: 'es_to_en' | 'en_to_es'
+    direction: 'auto' | 'es_to_en' | 'en_to_es'
   ) => {
     const cleaned = text.trim();
     if (!cleaned || isTranslating) return;
@@ -1499,11 +1561,11 @@ export function App(): React.ReactElement {
       ttsService.unlockAudio(false);
     }
     setAudioUnlocked(true);
-    const isEnglishReply = direction === 'en_to_es';
+    const isAuto = direction === 'auto';
     await executeTranslation(cleaned, {
-      speakerOverride: isEnglishReply ? 'en' : 'local',
-      autoDetect: false,
-      skipAutoSpeak: !isEnglishReply,
+      speakerOverride: isAuto ? null : direction === 'en_to_es' ? 'en' : 'local',
+      autoDetect: isAuto,
+      skipAutoSpeak: false,
     });
   };
 
@@ -2074,6 +2136,15 @@ export function App(): React.ReactElement {
             <PhoneCallView
               tone={tone}
               englishLocale={resolvedEnglishLocale}
+              phoneDirection={phoneDirection}
+              onChangePhoneDirection={(next) => {
+                if (audioPipelineRef.current?.isRunning()) {
+                  audioPipelineRef.current.stop();
+                  setActiveSpeaker(null);
+                }
+                clearSpeechBuffer();
+                setPhoneDirection(next);
+              }}
               voiceGenderPreference={settings.voiceGenderPreference}
               onChangeVoiceGender={(voiceGenderPreference) =>
                 updateSettings({ voiceGenderPreference })
@@ -2095,6 +2166,7 @@ export function App(): React.ReactElement {
               audioBusy={audioBusy}
               audioError={audioError}
               onDismissAudioError={() => setAudioError(null)}
+              onToggleUnifiedMic={() => handleTogglePhoneUnifiedMic(phoneDirection)}
               onToggleCallerMic={handleToggleCallerMic}
               onToggleEnglishReplyMic={handleToggleEnglishReplyMic}
               onTranslateCallerNow={() => void handleTranslateCallerNow()}
