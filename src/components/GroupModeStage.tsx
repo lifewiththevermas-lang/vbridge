@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { PipelineStatus, TranscriptTurn } from '../types';
 import { EnrolledSpeaker } from '../services/groupAudioService';
+import { useLanguage } from '../contexts/LanguageContext';
 
 export type GroupSubMode = 'multi' | 'lecture';
 
@@ -172,6 +173,7 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
   status,
   onReplayTurn,
 }) => {
+  const { t } = useLanguage();
   const feedRef = useRef<HTMLDivElement>(null);
   const [enrollModalOpen, setEnrollModalOpen] = useState(false);
   const [userScrolledUp, setUserScrolledUp] = useState(false);
@@ -241,8 +243,8 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
         >
           {(
             [
-              { value: 'multi', label: 'People' },
-              { value: 'lecture', label: 'Lecture' },
+              { value: 'multi', label: t.group.people },
+              { value: 'lecture', label: t.group.lecture },
             ] as Array<{ value: GroupSubMode; label: string }>
           ).map((opt) => {
             const active = groupSubMode === opt.value;
@@ -270,7 +272,7 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
           className="shrink-0 h-7 px-2.5 rounded-full bg-teal-500/15 hover:bg-teal-500/25 text-teal-300 border border-teal-400/50 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
         >
           <Plus className="w-3 h-3 shrink-0" />
-          <span className="whitespace-nowrap">Add Speaker</span>
+          <span className="whitespace-nowrap">{t.group.addSpeaker}</span>
         </button>
 
         {enrolledSpeakers.map((sp) => {
@@ -323,14 +325,14 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
           />
           <span className="truncate font-semibold">
             {feedPaused
-              ? 'Paused'
+              ? t.group.paused
               : diarizeRetryHint
                 ? diarizeRetryHint
                 : diarizingChunk
-                  ? 'Transcribing...'
+                  ? t.group.transcribing
                   : isListening
-                    ? 'Listening (auto speaker + language)'
-                    : 'Ready • Tap Start to listen'}
+                    ? t.group.listeningAuto
+                    : t.group.readyHint}
           </span>
         </div>
 
@@ -339,7 +341,7 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
             type="button"
             onClick={onToggleGroupAudio}
             aria-pressed={groupAudioEnabled}
-            title={groupAudioEnabled ? 'Mute group TTS' : 'Enable Earphones Audio'}
+            title={groupAudioEnabled ? t.group.muteTtsTitle : t.group.enableEarphonesTitle}
             className={`h-7 px-2 rounded-lg text-[10px] font-bold inline-flex items-center gap-1 border cursor-pointer ${
               groupAudioEnabled
                 ? 'bg-teal-500/20 text-teal-300 border-teal-400/50'
@@ -352,7 +354,7 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
               <VolumeX className="w-3 h-3 shrink-0" />
             )}
             <span className="whitespace-nowrap">
-              {groupAudioEnabled ? 'Earphones ON' : 'Earphones'}
+              {groupAudioEnabled ? t.group.earphonesOn : t.group.earphones}
             </span>
           </button>
 
@@ -360,8 +362,8 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
             type="button"
             onClick={onToggleFeedPaused}
             aria-pressed={feedPaused}
-            aria-label={feedPaused ? 'Resume group feed' : 'Pause group feed'}
-            title={feedPaused ? 'Resume Feed' : 'Pause Feed'}
+            aria-label={feedPaused ? t.group.resumeFeed : t.group.pauseFeed}
+            title={feedPaused ? t.group.resumeFeed : t.group.pauseFeed}
             className={`h-7 w-7 rounded-lg inline-flex items-center justify-center border cursor-pointer ${
               feedPaused
                 ? 'bg-amber-500 text-slate-950 border-amber-400'
@@ -375,8 +377,8 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
             type="button"
             disabled={turns.length === 0}
             onClick={onClearFeed}
-            aria-label="Clear group feed"
-            title="Clear Feed"
+            aria-label={t.group.clearFeed}
+            title={t.group.clearFeed}
             className="h-7 w-7 rounded-lg vb-subtle vb-text-muted hover:text-rose-300 disabled:opacity-35 inline-flex items-center justify-center cursor-pointer"
           >
             <Trash2 className="w-3.5 h-3.5" />
@@ -385,7 +387,7 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
           <button
             type="button"
             onClick={onJumpToOneToOne}
-            title="Switch to 1:1 Focus Mode for loud moments"
+            title="1:1"
             className="h-7 px-2 rounded-lg vb-subtle hover:border-teal-400 text-[10px] font-bold text-teal-400 inline-flex items-center gap-0.5 shrink-0 cursor-pointer"
           >
             <span>1:1</span>
@@ -400,14 +402,14 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
           role="status"
           className="shrink-0 rounded-lg bg-indigo-500/15 border border-indigo-400/40 px-2.5 py-1 flex items-center justify-between gap-2 text-xs"
         >
-          <span className="font-semibold text-indigo-300 truncate">Group feed cleared</span>
+          <span className="font-semibold text-indigo-300 truncate">{t.group.feedCleared}</span>
           <button
             type="button"
             onClick={onUndoClear}
             className="shrink-0 h-6 px-2 rounded-md bg-indigo-500 hover:bg-indigo-400 text-white font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
           >
             <RotateCcw className="w-3 h-3" />
-            Undo
+            {t.group.undo}
           </button>
         </div>
       )}
@@ -422,10 +424,9 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
         {turns.length === 0 && !interimText ? (
           <div className="flex-1 flex flex-col items-center justify-center text-center px-4 gap-1.5">
             <Users className="w-6 h-6 text-indigo-400 opacity-80" />
-            <p className="text-sm font-extrabold">Tables, Meetings &amp; Lectures</p>
+            <p className="text-sm font-extrabold">{t.group.emptyTitle}</p>
             <p className="text-xs vb-text-muted max-w-xs leading-relaxed">
-              Tap Start Listening once for hands-free live translation. Auto-identifies speakers at
-              a table—or follows a single instructor nonstop in lectures &amp; training.
+              {t.group.emptySubtitle}
             </p>
           </div>
         ) : groupSubMode === 'lecture' ? (
@@ -545,10 +546,10 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
                       {isOverlap && (
                         <span
                           className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/50 font-bold leading-none inline-flex items-center gap-0.5 shrink-0"
-                          title="Multiple speakers spoke simultaneously"
+                          title={t.group.overlapTitle}
                         >
                           <Zap className="w-2.5 h-2.5" />
-                          Overlap
+                          {t.group.overlap}
                         </span>
                       )}
 
@@ -580,7 +581,7 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
                     <div className="space-y-0.5">
                       <p className="text-xs font-semibold text-amber-300 inline-flex items-center gap-1">
                         <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                        Unclear audio — ask to repeat
+                        {t.group.unclearAudio}
                       </p>
                       <p className="text-xs vb-text-muted italic leading-snug break-words">
                         {turn.sourceText}
@@ -617,7 +618,7 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
             onClick={scrollToLatest}
             className="absolute bottom-1.5 right-2 h-7 px-2.5 rounded-full bg-teal-500 text-slate-950 font-extrabold text-[10px] shadow-lg cursor-pointer"
           >
-            ↓ Latest
+            {t.group.latest}
           </button>
         )}
       </div>
@@ -627,7 +628,7 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Add speaker voice sample"
+          aria-label={t.group.enrollTitle}
           className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-3"
           onClick={(e) => {
             if (e.target === e.currentTarget) handleCloseEnrollModal();
@@ -637,13 +638,13 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <UserPlus className="w-5 h-5 text-teal-400 shrink-0" />
-                <h2 className="text-base font-extrabold">Add Speaker</h2>
+                <h2 className="text-base font-extrabold">{t.group.enrollTitle}</h2>
               </div>
               <button
                 type="button"
                 disabled={enrollingPhase !== 'idle'}
                 onClick={handleCloseEnrollModal}
-                aria-label="Close add speaker dialog"
+                aria-label="Close"
                 className="h-9 w-9 rounded-xl vb-subtle inline-flex items-center justify-center disabled:opacity-40 cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -651,8 +652,9 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
             </div>
 
             <p className="text-xs vb-text-secondary leading-relaxed">
-              Have the speaker tap record and read one of these aloud. VBridge will automatically
-              detect their <strong>name</strong> and <strong>voice</strong> — no typing needed:
+              {t.group.enrollSubtitlePrefix} <strong>{t.group.enrollNameWord}</strong>{' '}
+              {t.group.enrollAnd} <strong>{t.group.enrollVoiceWord}</strong>{' '}
+              {t.group.enrollSubtitleSuffix}
             </p>
 
             <div className="rounded-xl vb-subtle p-3 space-y-2 border border-slate-700/60">
@@ -688,17 +690,19 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
               {enrollingPhase === 'recording' ? (
                 <>
                   <Mic className="w-4 h-4 shrink-0" />
-                  <span>Recording Voice Sample ({enrollingCountdown ?? 5}s)…</span>
+                  <span>
+                    {t.group.enrollRecording} ({enrollingCountdown ?? 5}s)…
+                  </span>
                 </>
               ) : enrollingPhase === 'analyzing' ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                  <span>Extracting Name &amp; Voice Profile…</span>
+                  <span>{t.group.enrollAnalyzing}</span>
                 </>
               ) : (
                 <>
                   <Mic className="w-4 h-4 shrink-0" />
-                  <span>Record Voice Sample (4–5s)</span>
+                  <span>{t.group.enrollRecordBtn}</span>
                 </>
               )}
             </button>

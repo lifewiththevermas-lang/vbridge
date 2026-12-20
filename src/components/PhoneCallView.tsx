@@ -28,6 +28,7 @@ import {
   VoiceGender,
   VoiceGenderPreference,
 } from '../types';
+import { useLanguage } from '../contexts/LanguageContext';
 
 interface QuickPhoneReply {
   id: string;
@@ -146,6 +147,7 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
   onUploadAudio,
   onOpenSettings,
 }) => {
+  const { t } = useLanguage();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const voiceNoteRecorderRef = useRef<MediaRecorder | null>(null);
   const voiceNoteStreamRef = useRef<MediaStream | null>(null);
@@ -356,20 +358,20 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
         {showGuideCard && (
           <div
             role="region"
-            aria-label="How to use Phone Mode"
+            aria-label={t.phone.howToUseAria}
             className="vb-subtle rounded-2xl border border-slate-700/70 p-3.5 space-y-2.5"
           >
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-xs font-extrabold uppercase tracking-wider text-teal-300">
-                How to Use Phone Mode
+                {t.phone.howToUseTitle}
               </h2>
               <button
                 type="button"
                 onClick={handleDismissGuide}
-                aria-label="Close guide"
+                aria-label={t.phone.gotIt}
                 className="h-6 px-2 rounded-lg text-[11px] font-bold vb-text-muted hover:text-slate-200 cursor-pointer"
               >
-                Got it
+                {t.phone.gotIt}
               </button>
             </div>
             <ol className="space-y-2 text-xs sm:text-sm leading-snug vb-text-secondary">
@@ -378,8 +380,7 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
                   1
                 </span>
                 <span>
-                  <strong className="text-slate-100">Put the call on speaker</strong> (or hold your
-                  phone near the caller).
+                  <strong className="text-slate-100">{t.phone.step1Bold}</strong> {t.phone.step1Rest}
                 </span>
               </li>
               <li className="flex items-start gap-2">
@@ -387,8 +388,7 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
                   2
                 </span>
                 <span>
-                  <strong className="text-amber-300">Tap Translate</strong> when they speak Spanish
-                  — read English silently.
+                  <strong className="text-amber-300">{t.phone.step2Bold}</strong> {t.phone.step2Rest}
                 </span>
               </li>
               <li className="flex items-start gap-2">
@@ -396,8 +396,7 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
                   3
                 </span>
                 <span>
-                  <strong className="text-teal-300">Tap Answer</strong> when it&apos;s your turn —
-                  speak English and VBridge plays Mexican Spanish into the call.
+                  <strong className="text-teal-300">{t.phone.step3Bold}</strong> {t.phone.step3Rest}
                 </span>
               </li>
             </ol>
@@ -410,10 +409,10 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
             <div className="flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider vb-text-muted">
               <span className="truncate">
                 {isSpeakingAnswer
-                  ? 'Speaking reply…'
+                  ? t.phone.speakingReply
                   : isListeningCaller
-                    ? 'Listening…'
-                    : 'Captured'}
+                    ? t.phone.listening
+                    : t.phone.captured}
               </span>
               {fullBuffer && (
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -428,14 +427,14 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
                     ) : (
                       <Send className="w-3 h-3" />
                     )}
-                    {isSpeakingAnswer ? 'Send' : 'Translate'}
+                    {isSpeakingAnswer ? t.phone.send : t.phone.translate}
                   </button>
                   <button
                     type="button"
                     onClick={onClearCallerBuffer}
                     className="text-rose-300 hover:underline cursor-pointer normal-case"
                   >
-                    Clear
+                    {t.phone.clear}
                   </button>
                 </div>
               )}
@@ -585,7 +584,7 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
                   latestCallerTurn.speaker === 'en' ? 'text-amber-300' : 'text-teal-300'
                 }`}
               >
-                {latestCallerTurn.speaker === 'local' ? 'Caller' : 'Your Answer'}
+                {latestCallerTurn.speaker === 'local' ? t.phone.caller : t.phone.yourAnswer}
               </span>
               <div className="flex items-center gap-1.5">
                 <button
@@ -594,7 +593,7 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
                   className="h-8 inline-flex items-center gap-1 rounded-lg vb-card px-2.5 text-xs font-bold cursor-pointer hover:border-teal-400"
                 >
                   <Volume2 className="w-3.5 h-3.5 text-teal-400" />
-                  Replay
+                  {t.phone.replay}
                 </button>
                 <button
                   type="button"
@@ -606,12 +605,12 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
                   {copiedId === latestCallerTurn.id ? (
                     <>
                       <Check className="w-3.5 h-3.5 text-emerald-400" />
-                      Copied
+                      {t.phone.copied}
                     </>
                   ) : (
                     <>
                       <Copy className="w-3.5 h-3.5 vb-text-muted" />
-                      Copy
+                      {t.phone.copy}
                     </>
                   )}
                 </button>
@@ -648,8 +647,11 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
         {!showGuideCard && !latestCallerTurn && !fullBuffer && !audioResult && !isListeningCaller && !isSpeakingAnswer && (
           <div className="h-full min-h-[120px] flex flex-col items-center justify-center text-center px-4 py-6">
             <p className="text-xs vb-text-muted">
-              Tap <strong className="text-amber-300">Translate</strong> to listen or{' '}
-              <strong className="text-teal-300">Answer</strong> to reply.
+              {t.phone.idleHintPrefix}{' '}
+              <strong className="text-amber-300">{t.phone.translate}</strong>{' '}
+              {t.phone.idleHintMid}{' '}
+              <strong className="text-teal-300">{t.phone.answer}</strong>{' '}
+              {t.phone.idleHintSuffix}
             </p>
           </div>
         )}
@@ -659,12 +661,12 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
           PINNED BOTTOM CONTROLS (Tight Utility Row + 2 Buttons + Input Dock)
          ================================================================= */}
       <div className="shrink-0 space-y-2 w-full max-w-full min-w-0">
-        {/* Tight Single Row: Echo Guard tiny dot (left) • ? + Quick Replies + Options ▾ (right) */}
+        {/* Tight Single Row: Echo Guard tiny dot (left) • ? + Replies + Options ▾ (right) */}
         <div className="h-7 px-1 flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0">
             <span
-              title={isEchoGuard ? 'Echo Guard active (mic paused)' : 'Echo Guard ready'}
-              aria-label={isEchoGuard ? 'Echo Guard active' : 'Echo Guard ready'}
+              title={isEchoGuard ? t.phone.echoGuardActive : t.phone.echoGuardReady}
+              aria-label={isEchoGuard ? t.phone.echoGuardActive : t.phone.echoGuardReady}
               className={`w-2 h-2 rounded-full shrink-0 ${
                 isEchoGuard ? 'bg-indigo-400 animate-pulse' : 'bg-emerald-400/75'
               }`}
@@ -676,7 +678,7 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
                 className="h-6 px-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
               >
                 <Square className="w-2.5 h-2.5 fill-current" />
-                Stop
+                {t.phone.stop}
               </button>
             )}
             {recordingVoiceNote && (
@@ -686,13 +688,13 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
                 className="h-6 px-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer tabular-nums"
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                Stop Note ({formatTimer(voiceNoteSec)})
+                {t.phone.stopNote} ({formatTimer(voiceNoteSec)})
               </button>
             )}
             {audioBusy && (
               <span className="text-[10px] font-semibold text-indigo-300 inline-flex items-center gap-1">
                 <Loader2 className="w-3 h-3 animate-spin" />
-                Analyzing…
+                {t.phone.analyzing}
               </span>
             )}
           </div>
@@ -701,9 +703,9 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
             <button
               type="button"
               onClick={handleToggleGuide}
-              aria-label="How to use Phone Mode"
+              aria-label={t.phone.howToUseAria}
               aria-pressed={showGuideCard}
-              title="How to use Phone Mode"
+              title={t.phone.howToUseTitle}
               className={`h-6 w-6 rounded-lg inline-flex items-center justify-center transition cursor-pointer ${
                 showGuideCard
                   ? 'bg-teal-500/20 text-teal-300'
@@ -727,7 +729,7 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
               }`}
             >
               <MessageSquareText className="w-3 h-3" />
-              <span>Replies</span>
+              <span>{t.phone.replies}</span>
             </button>
 
             <button
@@ -741,7 +743,7 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
                 showOptions ? 'bg-slate-700/70 text-slate-100' : 'vb-text-muted hover:text-slate-200'
               }`}
             >
-              <span>Options</span>
+              <span>{t.phone.options}</span>
               {showOptions ? (
                 <ChevronUp className="w-3.5 h-3.5" />
               ) : (
@@ -755,7 +757,7 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
         {showOptions && (
           <div className="vb-card rounded-xl p-2.5 space-y-2 border border-slate-700/70">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold vb-text-muted">Voice</span>
+              <span className="text-[11px] font-semibold vb-text-muted">{t.phone.voice}</span>
               <div
                 className="inline-flex items-center gap-1"
                 role="group"
@@ -763,9 +765,9 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
               >
                 {(
                   [
-                    { value: 'auto', label: 'Auto' },
-                    { value: 'male', label: 'M' },
-                    { value: 'female', label: 'F' },
+                    { value: 'auto', label: t.oneToOne.voiceAuto },
+                    { value: 'male', label: t.oneToOne.voiceMale },
+                    { value: 'female', label: t.oneToOne.voiceFemale },
                   ] as Array<{ value: VoiceGenderPreference; label: string }>
                 ).map((opt) => {
                   const active = voiceGenderPreference === opt.value;
@@ -789,7 +791,7 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
             </div>
 
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold vb-text-muted">Speed</span>
+              <span className="text-[11px] font-semibold vb-text-muted">{t.phone.speed}</span>
               <div
                 className="inline-flex items-center gap-1 tabular-nums"
                 role="group"
@@ -823,7 +825,7 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
             </div>
 
             <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-700/50">
-              <span className="text-[11px] font-semibold vb-text-muted">Voice Note</span>
+              <span className="text-[11px] font-semibold vb-text-muted">{t.phone.voiceNote}</span>
               <div className="inline-flex items-center gap-1.5">
                 <button
                   type="button"
@@ -836,7 +838,9 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
                   }`}
                 >
                   <Mic className="w-3 h-3" />
-                  {recordingVoiceNote ? `Stop (${formatTimer(voiceNoteSec)})` : 'Record'}
+                  {recordingVoiceNote
+                    ? `${t.phone.stop} (${formatTimer(voiceNoteSec)})`
+                    : t.phone.record}
                 </button>
                 <button
                   type="button"
@@ -845,7 +849,7 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
                   className="h-7 px-2.5 rounded-lg vb-subtle vb-text-secondary hover:border-indigo-400 border border-transparent text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                 >
                   <Upload className="w-3 h-3" />
-                  Upload
+                  {t.phone.upload}
                 </button>
               </div>
             </div>
@@ -890,12 +894,12 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
             {isListeningCaller ? (
               <>
                 <span className="w-2.5 h-2.5 rounded-full bg-white animate-pulse shrink-0" />
-                <span className="truncate text-xs sm:text-sm">Listening... Tap to Stop</span>
+                <span className="truncate text-xs sm:text-sm">{t.phone.listeningStop}</span>
               </>
             ) : (
               <>
                 <Headphones className="w-4 h-4 shrink-0" />
-                <span className="truncate">Translate</span>
+                <span className="truncate">{t.phone.translate}</span>
               </>
             )}
           </button>
@@ -913,12 +917,12 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
             {isSpeakingAnswer ? (
               <>
                 <span className="w-2.5 h-2.5 rounded-full bg-white animate-pulse shrink-0" />
-                <span className="truncate text-xs sm:text-sm">Speaking... Tap to Send</span>
+                <span className="truncate text-xs sm:text-sm">{t.phone.speakingSend}</span>
               </>
             ) : (
               <>
                 <Mic className="w-4 h-4 shrink-0" />
-                <span className="truncate">Answer</span>
+                <span className="truncate">{t.phone.answer}</span>
               </>
             )}
           </button>
@@ -933,8 +937,8 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
             type="button"
             disabled={audioBusy || recordingVoiceNote}
             onClick={() => fileInputRef.current?.click()}
-            aria-label="Upload audio clip or voicemail"
-            title="Upload audio clip or voicemail"
+            aria-label={t.phone.uploadAudioAria}
+            title={t.phone.uploadAudioAria}
             className="h-10 w-10 rounded-xl vb-subtle vb-text-secondary hover:text-indigo-300 disabled:opacity-45 inline-flex items-center justify-center shrink-0 cursor-pointer"
           >
             {audioBusy ? (
@@ -954,14 +958,14 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
             type="text"
             value={phoneTypedInput}
             onChange={(e) => setPhoneTypedInput(e.target.value)}
-            placeholder="Type or paste..."
-            aria-label="Type or paste message to translate"
+            placeholder={t.phone.typePlaceholder}
+            aria-label={t.phone.typeAria}
             className="flex-1 min-w-0 h-10 rounded-xl vb-subtle px-3 text-base sm:text-sm placeholder:text-slate-400 focus:border-teal-500 outline-none"
           />
           <button
             type="submit"
             disabled={!phoneTypedInput.trim() || isTranslating}
-            aria-label="Translate text"
+            aria-label={t.oneToOne.translateAria}
             className="h-10 w-10 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 disabled:opacity-45 inline-flex items-center justify-center shrink-0 cursor-pointer"
           >
             {isTranslating ? (

@@ -96,6 +96,7 @@ import {
   analyzePartyLyrics,
   dedupeBoundaryLines,
 } from './services/partyAudioService';
+import { UiLanguage, useLanguage } from './contexts/LanguageContext';
 
 const SIMPLE_SESSION_ID = 'vozbridge-en-mx-history';
 
@@ -135,6 +136,7 @@ function checkIsAdminRoute(): boolean {
 }
 
 export function App(): React.ReactElement {
+  const { lang: uiLang, setLang: setUiLang, t } = useLanguage();
   // Authentication & Hidden Admin Route Guard
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(() =>
     authService.getCurrentUser()
@@ -1922,42 +1924,70 @@ export function App(): React.ReactElement {
       {/* =================================================================
           ROW 1: ULTRA-COMPACT HEADER (h-10)
          ================================================================= */}
-      <header className="h-10 shrink-0 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
+      <header className="h-10 shrink-0 flex items-center justify-between gap-1.5 min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0">
           <img src="/icon.svg" alt="" className="w-7 h-7 rounded-lg shrink-0" />
           <h1 className="text-base font-extrabold tracking-tight truncate leading-none">
             VBridge
           </h1>
           <span className="text-[10px] font-semibold vb-text-muted truncate hidden sm:inline">
-            Real-Time Voice Bridge
-          </span>
-          <span className="text-[10px] font-bold vb-text-muted uppercase tracking-wider sm:hidden">
-            EN ↔ MX
+            {t.app.subtitle}
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          {/* Compact EN | ES UI Language Toggle */}
+          <div
+            role="group"
+            aria-label="Interface language"
+            className="inline-flex items-center p-0.5 rounded-xl vb-subtle h-8 shrink-0"
+          >
+            {(
+              [
+                { value: 'en', label: 'EN' },
+                { value: 'es', label: 'ES' },
+              ] as Array<{ value: UiLanguage; label: string }>
+            ).map((opt) => {
+              const active = uiLang === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setUiLang(opt.value)}
+                  className={`h-7 px-1.5 sm:px-2 rounded-lg text-[10.5px] font-extrabold transition cursor-pointer ${
+                    active
+                      ? 'bg-teal-500 text-slate-950 shadow-sm'
+                      : 'vb-text-secondary hover:text-teal-300'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
           <button
             type="button"
             onClick={handleTogglePhoneMode}
             aria-pressed={appMode === 'phone_call'}
-            aria-label="Toggle Phone Call Mode"
-            title={appMode === 'phone_call' ? 'Exit Phone Call Mode' : 'Phone Call Mode'}
-            className={`h-9 px-2.5 rounded-xl inline-flex items-center gap-1.5 text-xs font-bold border cursor-pointer ${
+            aria-label={t.app.togglePhoneAria}
+            title={appMode === 'phone_call' ? t.app.exitPhoneTitle : t.app.enterPhoneTitle}
+            className={`h-9 px-2 sm:px-2.5 rounded-xl inline-flex items-center gap-1.5 text-xs font-bold border cursor-pointer ${
               appMode === 'phone_call'
                 ? 'bg-amber-500 text-slate-950 border-amber-400 shadow-sm'
                 : 'vb-card vb-text-secondary hover:border-amber-400/60'
             }`}
           >
             <PhoneCall className="w-4 h-4 shrink-0" />
-            <span className="hidden sm:inline">Phone</span>
+            <span className="hidden sm:inline">{t.app.phone}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setInstallModalOpen(true)}
-            aria-label="Install or share VBridge"
-            title="Install / Share QR"
+            aria-label={t.app.installShareAria}
+            title={t.app.installShareTitle}
             className="h-9 w-9 inline-flex items-center justify-center rounded-xl vb-card hover:border-teal-500/60 cursor-pointer"
           >
             <QrCode className="w-4 h-4 text-teal-400" />
@@ -1968,8 +1998,8 @@ export function App(): React.ReactElement {
             onClick={() =>
               updateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })
             }
-            aria-label="Toggle theme"
-            title={settings.theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
+            aria-label={t.app.toggleThemeAria}
+            title={settings.theme === 'dark' ? t.app.lightMode : t.app.darkMode}
             className="h-9 w-9 inline-flex items-center justify-center rounded-xl vb-card hover:border-teal-500/60 cursor-pointer"
           >
             {settings.theme === 'dark' ? (
@@ -1982,8 +2012,8 @@ export function App(): React.ReactElement {
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            aria-label="Open settings"
-            title="Settings & API Key"
+            aria-label={t.app.settingsAria}
+            title={t.app.settingsTitle}
             className="h-9 w-9 inline-flex items-center justify-center rounded-xl vb-card hover:border-teal-500/60 cursor-pointer"
           >
             <Settings className="w-4 h-4 vb-text-secondary" />
@@ -2003,9 +2033,9 @@ export function App(): React.ReactElement {
         >
           {(
             [
-              { id: 'one_to_one', label: '1:1' },
-              { id: 'group', label: 'Group' },
-              { id: 'party', label: 'Party' },
+              { id: 'one_to_one', label: t.tabs.oneToOne },
+              { id: 'group', label: t.tabs.group },
+              { id: 'party', label: t.tabs.party },
             ] as const
           ).map((item) => {
             const active =
@@ -2284,13 +2314,13 @@ export function App(): React.ReactElement {
                   {isListeningAny && (
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                   )}
-                  {isListeningAny ? 'Listening' : 'Buffered'}
+                  {isListeningAny ? t.oneToOne.listening : t.oneToOne.buffered}
                 </span>
                 <span className="text-[11px] font-semibold vb-text-secondary truncate tabular-nums">
                   {bufferLangLabel}
                   {bufferedWordCount > 0 ? ` • ${bufferedWordCount}w` : ''}
                   {detectedGender !== 'unknown'
-                    ? ` • ${detectedGender === 'male' ? 'M' : 'F'}${detectedMedianHz ? ` ${detectedMedianHz}Hz` : ''}`
+                    ? ` • ${detectedGender === 'male' ? t.oneToOne.voiceMale : t.oneToOne.voiceFemale}${detectedMedianHz ? ` ${detectedMedianHz}Hz` : ''}`
                     : ''}
                 </span>
               </div>
@@ -2303,7 +2333,7 @@ export function App(): React.ReactElement {
                 }
                 className="text-[10px] font-semibold vb-text-muted hover:text-teal-300 shrink-0 cursor-pointer"
               >
-                Auto-Pause: {settings.autoTranslateOnPause ? 'ON' : 'OFF'}
+                {t.oneToOne.autoPause}: {settings.autoTranslateOnPause ? t.oneToOne.on : t.oneToOne.off}
               </button>
             </div>
 
@@ -2319,8 +2349,8 @@ export function App(): React.ReactElement {
                 </>
               ) : (
                 <span className="vb-text-muted italic text-xs">
-                  Speak naturally — pauses never cut you off. Tap{' '}
-                  <strong>Translate &amp; Speak Now</strong> when ready.
+                  {t.oneToOne.bufferHintPrefix}{' '}
+                  <strong>{t.oneToOne.bufferHintAction}</strong> {t.oneToOne.bufferHintSuffix}
                 </span>
               )}
             </div>
@@ -2334,7 +2364,7 @@ export function App(): React.ReactElement {
               >
                 <Send className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">
-                  {isTranslating ? 'Translating...' : 'Translate & Speak Now'}
+                  {isTranslating ? t.oneToOne.translatingDots : t.oneToOne.translateAndSpeakNow}
                 </span>
               </button>
               <button
@@ -2343,7 +2373,7 @@ export function App(): React.ReactElement {
                 className="min-w-0 h-10 px-2.5 rounded-xl vb-card hover:bg-rose-500/15 hover:text-rose-300 font-bold text-xs inline-flex items-center justify-center gap-1 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Cancel</span>
+                <span className="truncate">{t.oneToOne.cancel}</span>
               </button>
             </div>
           </section>
@@ -2364,7 +2394,7 @@ export function App(): React.ReactElement {
             {/* Single compact header row: Chat | Quick preset pill + live status badges */}
             <div className="flex items-center justify-between gap-1.5 shrink-0 flex-nowrap overflow-hidden">
               <div className="flex items-center gap-1.5 min-w-0 flex-nowrap overflow-hidden">
-                {/* Symmetrical 2-way preset pill: Chat (default) | Quick (Market / Errands) */}
+                {/* Symmetrical 2-way preset pill: Chat (default) | Market */}
                 <div
                   role="group"
                   aria-label="1:1 conversation style"
@@ -2376,7 +2406,7 @@ export function App(): React.ReactElement {
                     onClick={() => handleSelectScenario('one_to_one')}
                     className="h-6 px-2.5 rounded-full text-[10.5px] font-extrabold whitespace-nowrap cursor-pointer bg-teal-500 text-slate-950 shadow-sm"
                   >
-                    Chat
+                    {t.oneToOne.chat}
                   </button>
                   <button
                     type="button"
@@ -2384,7 +2414,7 @@ export function App(): React.ReactElement {
                     onClick={() => handleSelectScenario('market')}
                     className="h-6 px-2.5 rounded-full text-[10.5px] font-extrabold whitespace-nowrap cursor-pointer vb-text-secondary hover:text-amber-300"
                   >
-                    Quick
+                    {t.oneToOne.market}
                   </button>
                 </div>
 
@@ -2412,13 +2442,13 @@ export function App(): React.ReactElement {
                   {status === 'idle' && <Activity className="w-2.5 h-2.5" />}
                   <span className="truncate">
                     {status === 'listening'
-                      ? 'Listening'
+                      ? t.oneToOne.listening
                       : status === 'translating'
-                        ? 'Translating'
+                        ? t.oneToOne.translating
                         : status === 'speaking'
-                          ? 'Speaking'
+                          ? t.oneToOne.speaking
                           : status === 'echo_guard'
-                            ? 'Echo Guard'
+                            ? t.oneToOne.echoGuard
                             : latestTurn
                               ? `${latestTurn.sourceLocale} → ${latestTurn.targetLocale}`
                               : `${resolvedEnglishLocale} ↔ es-MX`}
@@ -2436,10 +2466,10 @@ export function App(): React.ReactElement {
                     }`}
                   >
                     {latestTurn.adapter === 'gemini'
-                      ? 'Live Gemini AI'
+                      ? t.oneToOne.liveGeminiAi
                       : latestTurn.adapter === 'free_api'
-                        ? 'Free API'
-                        : 'Phrasebook'}
+                        ? t.oneToOne.freeApi
+                        : t.oneToOne.phrasebook}
                     {lastAdapter === latestTurn.adapter && lastLatencyMs !== null
                       ? ` • ${lastLatencyMs}ms`
                       : ''}
@@ -2496,10 +2526,8 @@ export function App(): React.ReactElement {
                 </>
               ) : (
                 <div className="space-y-1">
-                  <p className="text-2xl font-bold leading-tight">Ready to translate</p>
-                  <p className="text-xs vb-text-muted">
-                    Face-to-Face • Tap your language button to speak, then translate.
-                  </p>
+                  <p className="text-2xl font-bold leading-tight">{t.oneToOne.readyTitle}</p>
+                  <p className="text-xs vb-text-muted">{t.oneToOne.readyHint}</p>
                 </div>
               )}
             </div>
@@ -2522,7 +2550,7 @@ export function App(): React.ReactElement {
                 className="h-9 rounded-lg vb-card hover:border-teal-400 disabled:opacity-40 font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Volume2 className="w-3.5 h-3.5 text-teal-400" />
-                Replay
+                {t.oneToOne.replay}
               </button>
 
               <button
@@ -2536,12 +2564,12 @@ export function App(): React.ReactElement {
                 {latestTurn && copiedId === latestTurn.id ? (
                   <>
                     <Check className="w-3.5 h-3.5 text-emerald-400" />
-                    Copied
+                    {t.oneToOne.copied}
                   </>
                 ) : (
                   <>
                     <Copy className="w-3.5 h-3.5 vb-text-secondary" />
-                    Copy
+                    {t.oneToOne.copy}
                   </>
                 )}
               </button>
@@ -2557,7 +2585,7 @@ export function App(): React.ReactElement {
                 }`}
               >
                 <RotateCw className="w-3.5 h-3.5" />
-                {cardFlipped ? 'Unflip' : 'Flip 180°'}
+                {cardFlipped ? t.oneToOne.unflip : t.oneToOne.flip180}
               </button>
             </div>
           </section>
@@ -2576,9 +2604,9 @@ export function App(): React.ReactElement {
           >
             {(
               [
-                { value: 'auto', label: 'Auto' },
-                { value: 'male', label: 'M' },
-                { value: 'female', label: 'F' },
+                { value: 'auto', label: t.oneToOne.voiceAuto },
+                { value: 'male', label: t.oneToOne.voiceMale },
+                { value: 'female', label: t.oneToOne.voiceFemale },
               ] as Array<{ value: VoiceGenderPreference; label: string }>
             ).map((opt) => {
               const active = settings.voiceGenderPreference === opt.value;
@@ -2664,7 +2692,7 @@ export function App(): React.ReactElement {
                     className="w-2.5 h-2.5 rounded-full bg-white animate-pulse shrink-0"
                   />
                   <span className="text-xs sm:text-sm truncate">
-                    Listening Live • Tap to Stop
+                    {t.group.listeningLiveStop}
                   </span>
                   <span className="vb-eq shrink-0 text-white" aria-hidden="true">
                     <span />
@@ -2678,13 +2706,13 @@ export function App(): React.ReactElement {
                   <span className="flex flex-col items-start sm:flex-row sm:items-center sm:gap-2 min-w-0 leading-tight">
                     <span className="text-xs sm:text-sm font-extrabold truncate">
                       {groupSubMode === 'lecture'
-                        ? 'Start Lecture Listening'
-                        : 'Start Group Listening'}
+                        ? t.group.startLectureListening
+                        : t.group.startGroupListening}
                     </span>
                     <span className="text-[10px] font-semibold opacity-80 truncate">
                       {groupSubMode === 'lecture'
-                        ? 'Continuous instructor & training notes'
-                        : 'Auto-detects speaker & language'}
+                        ? t.group.startLectureHint
+                        : t.group.startGroupHint}
                     </span>
                   </span>
                 </>
@@ -2720,7 +2748,7 @@ export function App(): React.ReactElement {
                     className="w-2.5 h-2.5 rounded-full bg-white animate-pulse shrink-0"
                   />
                   <span className="text-xs sm:text-sm truncate">
-                    Listening Live • Tap to Stop
+                    {t.party.listeningLiveStop}
                   </span>
                   <span className="vb-eq shrink-0 text-white" aria-hidden="true">
                     <span />
@@ -2732,7 +2760,7 @@ export function App(): React.ReactElement {
                 <>
                   <Music className="w-4 h-4 shrink-0" />
                   <span className="text-xs sm:text-sm font-extrabold truncate">
-                    Listen to Music
+                    {t.party.listenToMusic}
                   </span>
                 </>
               )}
@@ -2807,14 +2835,14 @@ export function App(): React.ReactElement {
             type="text"
             value={typedInput}
             onChange={(e) => setTypedInput(e.target.value)}
-            placeholder="Type or paste..."
-            aria-label="Type or paste text to translate"
+            placeholder={t.oneToOne.typePlaceholder}
+            aria-label={t.oneToOne.typeAria}
             className="flex-1 min-w-0 h-10 rounded-xl vb-card px-2.5 sm:px-3 text-base sm:text-sm placeholder:text-slate-400 focus:border-teal-500 outline-none"
           />
           <button
             type="submit"
             disabled={!typedInput.trim() || isTranslating}
-            aria-label="Translate text"
+            aria-label={t.oneToOne.translateAria}
             className="h-10 w-10 rounded-xl bg-teal-500 hover:bg-teal-400 disabled:opacity-45 text-slate-950 inline-flex items-center justify-center shrink-0 cursor-pointer"
           >
             {isTranslating ? (
@@ -2826,8 +2854,8 @@ export function App(): React.ReactElement {
           <button
             type="button"
             onClick={() => setOpenSheet((s) => (s === 'phrases' ? 'none' : 'phrases'))}
-            aria-label="Quick Phrases"
-            title="Quick Phrases"
+            aria-label={t.oneToOne.phrasesTitle}
+            title={t.oneToOne.phrasesTitle}
             className={`h-10 w-10 rounded-xl inline-flex items-center justify-center border shrink-0 cursor-pointer ${
               openSheet === 'phrases'
                 ? 'bg-amber-500/20 border-amber-400 text-amber-300'
@@ -2839,8 +2867,8 @@ export function App(): React.ReactElement {
           <button
             type="button"
             onClick={() => setOpenSheet((s) => (s === 'history' ? 'none' : 'history'))}
-            aria-label={`History (${turns.length})`}
-            title={`History (${turns.length})`}
+            aria-label={`${t.oneToOne.historyTitle} (${turns.length})`}
+            title={`${t.oneToOne.historyTitle} (${turns.length})`}
             className={`relative h-10 w-10 rounded-xl inline-flex items-center justify-center border shrink-0 cursor-pointer ${
               openSheet === 'history'
                 ? 'bg-teal-500/20 border-teal-400 text-teal-300'
@@ -2861,10 +2889,7 @@ export function App(): React.ReactElement {
           MICRO FOOTER (1 compact line, never pushes viewport)
          ================================================================= */}
       <footer className="shrink-0 w-full max-w-full min-w-0 overflow-hidden flex items-center justify-center gap-1.5 text-[9.5px] sm:text-[10px] vb-text-muted leading-none py-0.5">
-        <span className="truncate text-center">
-          AI translation • Not for medical/legal use •{' '}
-          <strong className="text-teal-400">SUM &amp; SAN LAB</strong>
-        </span>
+        <span className="truncate text-center">{t.app.footerDisclaimer}</span>
         <button
           type="button"
           onClick={handleOpenAdmin}

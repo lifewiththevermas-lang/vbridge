@@ -10,6 +10,7 @@ import {
   Smartphone,
   X,
 } from 'lucide-react';
+import { useLanguage } from '../contexts/LanguageContext';
 
 export interface BeforeInstallPromptEventLike extends Event {
   prompt(): Promise<void>;
@@ -49,6 +50,7 @@ export const InstallShareModal: React.FC<InstallShareModalProps> = ({
   isStandalone,
   hasAccessCode,
 }) => {
+  const { t } = useLanguage();
   const [copied, setCopied] = useState(false);
   const [installing, setInstalling] = useState(false);
 
@@ -92,12 +94,12 @@ export const InstallShareModal: React.FC<InstallShareModalProps> = ({
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <Smartphone className="w-5 h-5 text-teal-400 shrink-0" />
-            <h2 className="text-base font-extrabold truncate">Install &amp; Share VBridge</h2>
+            <h2 className="text-base font-extrabold truncate">{t.install.title}</h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close install dialog"
+            aria-label={t.install.closeAria}
             className="h-9 w-9 rounded-xl vb-subtle inline-flex items-center justify-center shrink-0 cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -108,7 +110,7 @@ export const InstallShareModal: React.FC<InstallShareModalProps> = ({
         {isStandalone && (
           <div className="rounded-xl bg-emerald-500/15 border border-emerald-500/35 px-3 py-2 flex items-center gap-2 text-xs font-bold text-emerald-400">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>Installed as App</span>
+            <span>{t.install.installedBadge}</span>
           </div>
         )}
 
@@ -124,9 +126,7 @@ export const InstallShareModal: React.FC<InstallShareModalProps> = ({
               fgColor="#0B1120"
             />
           </div>
-          <p className="text-[11px] vb-text-muted text-center">
-            Scan with any iPhone or Android camera to open VBridge directly.
-          </p>
+          <p className="text-[11px] vb-text-muted text-center">{t.install.scanHint}</p>
           <div className="w-full flex items-center gap-1.5">
             <div className="flex-1 min-w-0 h-9 rounded-xl vb-subtle px-3 flex items-center text-[11px] font-mono vb-text-secondary truncate">
               {shareUrl}
@@ -139,12 +139,12 @@ export const InstallShareModal: React.FC<InstallShareModalProps> = ({
               {copied ? (
                 <>
                   <Check className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Copied</span>
+                  <span>{t.install.copied}</span>
                 </>
               ) : (
                 <>
                   <Copy className="w-3.5 h-3.5 text-teal-400" />
-                  <span>Copy</span>
+                  <span>{t.install.copy}</span>
                 </>
               )}
             </button>
@@ -160,26 +160,24 @@ export const InstallShareModal: React.FC<InstallShareModalProps> = ({
             className="w-full h-12 rounded-xl bg-teal-500 hover:bg-teal-400 disabled:opacity-50 text-slate-950 font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-md cursor-pointer"
           >
             <Download className="w-4 h-4 shrink-0" />
-            <span>{installing ? 'Opening Install…' : 'Install App Now'}</span>
+            <span>{installing ? t.install.openingInstall : t.install.installNow}</span>
           </button>
         )}
 
         {!isStandalone && isIOS && (
           <div className="rounded-2xl vb-subtle border border-indigo-400/35 p-3.5 space-y-2.5">
-            <p className="text-xs font-extrabold text-indigo-300">
-              Install on iPhone / iPad (Safari)
-            </p>
+            <p className="text-xs font-extrabold text-indigo-300">{t.install.iosTitle}</p>
             <ol className="space-y-2 text-xs vb-text-secondary">
               <li className="flex items-center gap-2">
                 <span className="h-5 w-5 rounded-full bg-indigo-500/20 text-indigo-300 font-extrabold text-[10px] inline-flex items-center justify-center shrink-0">
                   1
                 </span>
                 <span className="inline-flex items-center gap-1 flex-wrap">
-                  Tap the <strong>Share</strong> button
+                  {t.install.iosStep1Prefix} <strong>{t.install.iosShare}</strong>
                   <span className="inline-flex items-center justify-center h-5 w-5 rounded bg-slate-700/60 text-teal-300">
                     <Share className="w-3 h-3" />
                   </span>
-                  at the bottom of Safari.
+                  {t.install.iosStep1Suffix}
                 </span>
               </li>
               <li className="flex items-center gap-2">
@@ -187,7 +185,7 @@ export const InstallShareModal: React.FC<InstallShareModalProps> = ({
                   2
                 </span>
                 <span className="inline-flex items-center gap-1 flex-wrap">
-                  Tap <strong>Add to Home Screen</strong>
+                  {t.install.iosStep2Prefix} <strong>{t.install.iosAddHome}</strong>
                   <PlusSquare className="w-3.5 h-3.5 text-teal-400 inline" />
                 </span>
               </li>
@@ -197,15 +195,15 @@ export const InstallShareModal: React.FC<InstallShareModalProps> = ({
 
         {!isStandalone && !isIOS && !deferredPrompt && (
           <div className="rounded-xl vb-subtle p-3 text-[11px] vb-text-muted leading-relaxed text-center">
-            Open on <strong>Android Chrome</strong> for 1-tap install, or use your browser&rsquo;s{' '}
-            <strong>Install App</strong> menu.
+            {t.install.androidHintPrefix} <strong>{t.install.androidChrome}</strong>{' '}
+            {t.install.androidHintMid} <strong>{t.install.androidInstallMenu}</strong>{' '}
+            {t.install.androidHintSuffix}
           </div>
         )}
 
         {hasAccessCode && (
           <p className="text-[10.5px] text-amber-300/90 text-center font-medium">
-            Invite Access Code is enabled — share the code with invited friends so they can unlock
-            once.
+            {t.install.accessCodeNote}
           </p>
         )}
       </div>

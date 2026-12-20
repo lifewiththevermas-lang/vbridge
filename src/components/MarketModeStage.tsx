@@ -6,6 +6,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { PipelineStatus, TranscriptTurn } from '../types';
+import { useLanguage } from '../contexts/LanguageContext';
 
 export interface MarketQuickPill {
   id: string;
@@ -56,6 +57,7 @@ export const MarketModeStage: React.FC<MarketModeStageProps> = ({
   onSpeakLoud,
   onTapMarketPill,
 }) => {
+  const { t } = useLanguage();
   const isListening = status === 'listening' || status === 'echo_guard';
 
   return (
@@ -65,7 +67,7 @@ export const MarketModeStage: React.FC<MarketModeStageProps> = ({
         status === 'translating' ? 'vb-shimmer' : ''
       } ${cardFlipped ? 'rotate-180' : ''}`}
     >
-      {/* Top 1-line Chat | Quick preset pill + noise-filter status */}
+      {/* Top 1-line Chat | Market preset pill + noise-filter status */}
       <div className="flex items-center justify-between gap-2 shrink-0 flex-nowrap overflow-hidden">
         <div
           role="group"
@@ -78,7 +80,7 @@ export const MarketModeStage: React.FC<MarketModeStageProps> = ({
             onClick={() => onSelectPreset('chat')}
             className="h-6 px-2.5 rounded-full text-[10.5px] font-extrabold whitespace-nowrap cursor-pointer vb-text-secondary hover:text-teal-300"
           >
-            Chat
+            {t.oneToOne.chat}
           </button>
           <button
             type="button"
@@ -86,22 +88,22 @@ export const MarketModeStage: React.FC<MarketModeStageProps> = ({
             onClick={() => onSelectPreset('quick')}
             className="h-6 px-2.5 rounded-full text-[10.5px] font-extrabold whitespace-nowrap cursor-pointer bg-amber-500 text-slate-950 shadow-sm"
           >
-            Quick
+            {t.oneToOne.market}
           </button>
         </div>
         <span className="text-[10px] vb-text-muted truncate tabular-nums">
           {status === 'translating' ? (
             <span className="inline-flex items-center gap-1 text-indigo-300 font-bold">
               <Loader2 className="w-3 h-3 animate-spin" />
-              Translating…
+              {t.market.translating}
             </span>
           ) : isListening ? (
             <span className="inline-flex items-center gap-1 text-emerald-400 font-bold">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              Street Noise Filter ON
+              {t.market.noiseFilterOn}
             </span>
           ) : (
-            'Direct • Market & Errands'
+            t.market.directHint
           )}
         </span>
       </div>
@@ -123,7 +125,7 @@ export const MarketModeStage: React.FC<MarketModeStageProps> = ({
               ¿Cuánto cuesta?
             </p>
             <p className="text-xs opacity-80 vb-text-secondary">
-              Quick &amp; Direct • Markets, taxis &amp; fast street phrases.
+              {t.market.emptyHint}
             </p>
           </div>
         )}
@@ -140,7 +142,7 @@ export const MarketModeStage: React.FC<MarketModeStageProps> = ({
             className="shrink-0 h-7 px-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-45 text-slate-950 font-extrabold text-[11px] inline-flex items-center gap-1 cursor-pointer"
           >
             <Send className="w-3 h-3" />
-            Show
+            {t.market.show}
           </button>
         </div>
       )}
@@ -148,13 +150,14 @@ export const MarketModeStage: React.FC<MarketModeStageProps> = ({
       {/* 1-Row Horizontal Strip of 7 Instant Tap-to-Speak Market Pills */}
       <div
         role="group"
-        aria-label="Quick market phrases"
+        aria-label={t.market.quickPhrasesAria}
         className="flex items-center gap-1.5 overflow-x-auto pb-0.5 shrink-0 w-full max-w-full"
       >
         {MARKET_PILLS.map((pill) => (
           <button
             key={pill.id}
             type="button"
+            title={`${t.market.pillTooltipPrefix} ${pill.es} (${pill.en})`}
             onClick={() => onTapMarketPill(pill)}
             className="shrink-0 h-8 px-2.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/50 text-left inline-flex items-center gap-1.5 cursor-pointer"
           >
@@ -173,7 +176,7 @@ export const MarketModeStage: React.FC<MarketModeStageProps> = ({
           className="h-9 min-w-0 px-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs inline-flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
         >
           <Volume2 className="w-4 h-4 shrink-0" />
-          <span className="truncate">Speak Loud</span>
+          <span className="truncate">{t.market.speakLoud}</span>
         </button>
         <button
           type="button"
@@ -186,7 +189,7 @@ export const MarketModeStage: React.FC<MarketModeStageProps> = ({
           }`}
         >
           <RotateCw className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">{cardFlipped ? 'Unflip' : 'Flip 180°'}</span>
+          <span className="truncate">{cardFlipped ? t.market.unflip : t.market.flip180}</span>
         </button>
       </div>
     </section>

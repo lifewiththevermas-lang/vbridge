@@ -6,6 +6,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { PartyLyricEntry, PartyTargetLang } from '../services/partyAudioService';
+import { useLanguage } from '../contexts/LanguageContext';
 
 interface PartyModeStageProps {
   entries: PartyLyricEntry[];
@@ -37,6 +38,7 @@ export const PartyModeStage: React.FC<PartyModeStageProps> = ({
   statusHint,
   onClear,
 }) => {
+  const { t } = useLanguage();
   const feedRef = useRef<HTMLDivElement>(null);
   const [userScrolledUp, setUserScrolledUp] = useState(false);
 
@@ -82,7 +84,7 @@ export const PartyModeStage: React.FC<PartyModeStageProps> = ({
           aria-label="Lyric translation language"
           className="inline-flex items-center gap-1 shrink-0"
         >
-          <span className="text-[10px] font-bold vb-text-muted">Read in:</span>
+          <span className="text-[10px] font-bold vb-text-muted">{t.party.readIn}</span>
           <div className="inline-flex rounded-lg vb-subtle p-0.5 shrink-0">
             {(
               [
@@ -122,7 +124,7 @@ export const PartyModeStage: React.FC<PartyModeStageProps> = ({
             </span>
           ) : instrumentalBeat && isListening ? (
             <span className="inline-flex items-center gap-1 rounded-full bg-teal-500/15 border border-teal-400/45 text-teal-300 px-2 py-0.5 text-[10px] font-bold animate-pulse truncate">
-              ♫ Beat / Instrumental
+              {t.party.beatInstrumental}
             </span>
           ) : statusHint ? (
             <span className="text-[10px] font-semibold text-amber-300 truncate">
@@ -130,11 +132,11 @@ export const PartyModeStage: React.FC<PartyModeStageProps> = ({
             </span>
           ) : isProcessing ? (
             <span className="text-[10px] font-semibold text-indigo-300 truncate">
-              Listening for vocals…
+              {t.party.syncing}
             </span>
           ) : (
             <span className="text-[10px] vb-text-muted truncate">
-              Visual lyrics • Muted
+              {t.party.visualMuted}
             </span>
           )}
         </div>
@@ -143,8 +145,8 @@ export const PartyModeStage: React.FC<PartyModeStageProps> = ({
           type="button"
           disabled={entries.length === 0 && !nowPlayingText}
           onClick={onClear}
-          aria-label="Clear party lyrics"
-          title="Clear Lyrics"
+          aria-label={t.party.clearTitle}
+          title={t.party.clearTitle}
           className="h-7 w-7 rounded-lg vb-subtle vb-text-muted hover:text-rose-300 disabled:opacity-35 inline-flex items-center justify-center shrink-0 cursor-pointer"
         >
           <Trash2 className="w-3.5 h-3.5" />
@@ -163,14 +165,14 @@ export const PartyModeStage: React.FC<PartyModeStageProps> = ({
               <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-teal-500/20 to-indigo-500/25 border border-indigo-400/40 flex items-center justify-center text-teal-300">
                 <Music className="w-5 h-5" />
               </div>
-              <p className="text-sm font-extrabold">Live Club &amp; Music Lyric Translator</p>
+              <p className="text-sm font-extrabold">{t.party.emptyTitle}</p>
               <p className="text-xs vb-text-muted max-w-xs leading-relaxed">
-                Clubs &amp; Bars • Live dual-language lyrics (ES ↔ EN), muted by default.
+                {t.party.emptySubtitle}
               </p>
               {instrumentalBeat && isListening && (
                 <span className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-teal-500/15 border border-teal-400/40 text-teal-300 px-3 py-1 text-xs font-bold animate-pulse">
                   <Sparkles className="w-3.5 h-3.5" />
-                  ♫ Beat / Instrumental — waiting for vocals
+                  {t.party.beatWaiting}
                 </span>
               )}
             </div>
@@ -211,7 +213,7 @@ export const PartyModeStage: React.FC<PartyModeStageProps> = ({
 
               {instrumentalBeat && isListening && (
                 <div className="shrink-0 self-center rounded-full bg-teal-500/15 border border-teal-400/40 text-teal-300 px-3 py-1 text-[11px] font-bold animate-pulse">
-                  ♫ Beat / Instrumental
+                  {t.party.beatInstrumental}
                 </div>
               )}
             </>
@@ -224,7 +226,7 @@ export const PartyModeStage: React.FC<PartyModeStageProps> = ({
             onClick={scrollToLatest}
             className="absolute bottom-1.5 right-2 h-7 px-2.5 rounded-full bg-indigo-500 text-white font-extrabold text-[10px] shadow-lg cursor-pointer"
           >
-            ↓ Latest
+            {t.party.latest}
           </button>
         )}
       </div>
