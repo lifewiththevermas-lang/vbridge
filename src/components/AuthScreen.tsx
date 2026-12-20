@@ -242,29 +242,31 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         body: JSON.stringify({ email }),
       });
 
-      if (resp.status === 429 || resp.status === 400) {
+      if (resp.status === 429 || resp.status === 400 || resp.status === 502) {
         const errData = (await resp.json().catch(() => ({}))) as { error?: string };
-        setError(errData.error || 'Could not process reset request.');
+        setError(errData.error || 'Could not send reset email right now. Please try again.');
         return;
       }
 
       if (resp.ok) {
         const data = (await resp.json().catch(() => ({}))) as {
+          ok?: boolean;
           sent?: boolean;
-          fallback?: string;
+          mode?: 'email_sent' | 'admin_fallback';
+          reason?: string;
           message?: string;
         };
-        if (data.sent) {
+        if (data.mode === 'email_sent' || data.sent) {
           await resetRequestService.createRequest(email, 'auto_email');
           setForgotDone({
             mode: 'auto_email',
             message:
               data.message ||
-              'If an account exists for that email, a reset link has been sent.',
+              'If an account exists for that email, a single-use reset link has been sent (expires in 15 minutes).',
           });
           return;
         }
-        // Graceful fallback when RESEND_API_KEY is not configured yet
+        // Only fall back to Master Admin queue when RESEND_API_KEY is genuinely missing
         await resetRequestService.createRequest(email, 'admin_fallback');
         setForgotDone({
           mode: 'admin_fallback',
