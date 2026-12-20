@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -124,7 +124,6 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
   onToggleAutoTranslateCaller,
   callerTurns,
   isTranslating,
-  hasApiKey,
   audioResult,
   audioBusy,
   audioError,
@@ -142,10 +141,129 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
   onOpenSettings,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const voiceNoteRecorderRef = useRef<MediaRecorder | null>(null);
+  const voiceNoteStreamRef = useRef<MediaStream | null>(null);
+  const voiceNoteTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [recordingVoiceNote, setRecordingVoiceNote] = useState(false);
+  const [voiceNoteSec, setVoiceNoteSec] = useState(0);
   const [phoneDirection, setPhoneDirection] = useState<'es_to_en' | 'en_to_es'>('es_to_en');
   const [phoneTypedInput, setPhoneTypedInput] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [lastReplyPlayed, setLastReplyPlayed] = useState<string | null>(null);
+
+  const stopVoiceNoteTracks = () => {
+    if (voiceNoteTimerRef.current) {
+      clearInterval(voiceNoteTimerRef.current);
+      voiceNoteTimerRef.current = null;
+    }
+    if (voiceNoteStreamRef.current) {
+      voiceNoteStreamRef.current.getTracks().forEach((t) => {
+        try {
+          t.stop();
+        } catch {
+          // ignore
+        }
+      });
+      voiceNoteStreamRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (voiceNoteRecorderRef.current && voiceNoteRecorderRef.current.state !== 'inactive') {
+        try {
+          voiceNoteRecorderRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+      stopVoiceNoteTracks();
+    };
+  }, []);
+
+  const handleToggleRecordVoiceNote = async () => {
+    if (recordingVoiceNote && voiceNoteRecorderRef.current) {
+      try {
+        if (voiceNoteRecorderRef.current.state !== 'inactive') {
+          voiceNoteRecorderRef.current.stop();
+        }
+      } catch {
+        // ignore
+      }
+      setRecordingVoiceNote(false);
+      return;
+    }
+
+    if (
+      typeof window === 'undefined' ||
+      typeof MediaRecorder === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia
+    ) {
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      voiceNoteStreamRef.current = stream;
+
+      const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
+      let mimeType = '';
+      for (const c of candidates) {
+        if (MediaRecorder.isTypeSupported(c)) {
+          mimeType = c;
+          break;
+        }
+      }
+
+      let rec: MediaRecorder;
+      try {
+        const opts: MediaRecorderOptions = { audioBitsPerSecond: 32000 };
+        if (mimeType) opts.mimeType = mimeType;
+        rec = new MediaRecorder(stream, opts);
+      } catch {
+        rec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      }
+
+      const chunks: Blob[] = [];
+      rec.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+      rec.onstop = () => {
+        const finalMime = (rec.mimeType || mimeType || 'audio/webm').split(';')[0];
+        const ext = finalMime.includes('mp4') ? 'm4a' : finalMime.includes('ogg') ? 'ogg' : 'webm';
+        stopVoiceNoteTracks();
+        voiceNoteRecorderRef.current = null;
+        setRecordingVoiceNote(false);
+        setVoiceNoteSec(0);
+        if (chunks.length > 0) {
+          const blob = new Blob(chunks, { type: finalMime });
+          const file = new File([blob], `voice-note-${Date.now()}.${ext}`, { type: finalMime });
+          onUploadAudio(file);
+        }
+      };
+
+      voiceNoteRecorderRef.current = rec;
+      setVoiceNoteSec(0);
+      setRecordingVoiceNote(true);
+      voiceNoteTimerRef.current = setInterval(() => {
+        setVoiceNoteSec((s) => s + 1);
+      }, 1000);
+      rec.start();
+    } catch {
+      stopVoiceNoteTracks();
+      setRecordingVoiceNote(false);
+    }
+  };
+
+  const formatTimer = (sec: number) =>
+    `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
 
   const isListeningCaller = activeSpeaker === 'local' && status === 'listening';
   const isListeningEnglishReply = activeSpeaker === 'en' && status === 'listening';
@@ -546,35 +664,60 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
       </section>
 
       {/* =================================================================
-          MIDDLE: AUDIO CLIP / VOICEMAIL UPLOAD (WHATSAPP VOICE NOTES)
+          MIDDLE: WHATSAPP VOICE NOTES & VOICEMAIL (RECORD + UPLOAD)
          ================================================================= */}
       <section
-        aria-label="Upload audio clip or voicemail"
-        className="vb-card rounded-2xl p-4 space-y-3"
+        aria-label="Record or upload audio clip or voicemail"
+        className="vb-card rounded-2xl p-3.5 space-y-2.5"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <FileAudio className="w-5 h-5 text-indigo-400 shrink-0" />
-            <div className="min-w-0">
-              <h2 className="text-sm font-extrabold">WhatsApp Voice Notes &amp; Voicemail</h2>
-              <p className="text-[11px] vb-text-muted">
-                Upload .mp3, .wav, .m4a, .ogg, .opus, or .webm for instant transcript + replies.
-              </p>
-            </div>
+        <div className="flex items-center gap-2 min-w-0">
+          <FileAudio className="w-4 h-4 text-indigo-400 shrink-0" />
+          <div className="min-w-0">
+            <h2 className="text-xs sm:text-sm font-extrabold truncate">
+              WhatsApp Voice Notes &amp; Voicemail
+            </h2>
+            <p className="text-[10.5px] vb-text-muted truncate">
+              Record a voice note or upload audio for instant transcript + replies.
+            </p>
           </div>
+        </div>
 
+        <div className="grid grid-cols-2 gap-2 w-full max-w-full min-w-0">
           <button
             type="button"
             disabled={audioBusy}
+            onClick={() => void handleToggleRecordVoiceNote()}
+            className={`h-10 min-w-0 px-2.5 rounded-xl font-extrabold text-xs inline-flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50 ${
+              recordingVoiceNote
+                ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                : 'bg-teal-500 hover:bg-teal-400 text-slate-950'
+            }`}
+          >
+            {recordingVoiceNote ? (
+              <>
+                <span className="w-2 h-2 rounded-full bg-white animate-pulse shrink-0" />
+                <span className="truncate tabular-nums">Stop ({formatTimer(voiceNoteSec)})</span>
+              </>
+            ) : (
+              <>
+                <Mic className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Record Voice Note</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            disabled={audioBusy || recordingVoiceNote}
             onClick={() => fileInputRef.current?.click()}
-            className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-white font-extrabold text-xs sm:text-sm px-4 py-2 transition cursor-pointer shrink-0"
+            className="h-10 min-w-0 px-2.5 rounded-xl bg-indigo-500 hover:bg-indigo-400 disabled:opacity-50 text-white font-extrabold text-xs inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
           >
             {audioBusy ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
             ) : (
-              <Upload className="w-4 h-4" />
+              <Upload className="w-3.5 h-3.5 shrink-0" />
             )}
-            {audioBusy ? 'Analyzing Audio...' : 'Upload Audio'}
+            <span className="truncate">{audioBusy ? 'Analyzing…' : 'Upload Audio'}</span>
           </button>
 
           <input
@@ -585,20 +728,6 @@ export const PhoneCallView: React.FC<PhoneCallViewProps> = ({
             className="hidden"
           />
         </div>
-
-        {!hasApiKey && !audioError && (
-          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2">
-            <span>Add your Gemini API key in Settings to transcribe &amp; translate uploaded audio notes.</span>
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="min-h-[34px] inline-flex items-center gap-1 rounded-lg bg-slate-900/60 hover:bg-slate-900 border border-amber-400/40 px-2.5 text-xs font-bold cursor-pointer"
-            >
-              <Settings className="w-3.5 h-3.5" />
-              Open Settings
-            </button>
-          </div>
-        )}
 
         {audioError && (
           <div

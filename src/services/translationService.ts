@@ -676,33 +676,87 @@ class TranslationOrchestrator {
       tone: MexicoTone;
     }
   ): Promise<AudioTranslationResult> {
-    const trimmedKey = options.apiKey.trim();
-    if (!trimmedKey) {
-      throw new TranslationError(
-        'missing_key',
-        'Add your Gemini API key in Settings to transcribe and translate uploaded audio notes.'
-      );
-    }
-
     const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
     if (!isOnline) {
       throw new TranslationError(
         'offline',
-        'You are offline. Reconnect to analyze uploaded audio notes with Live Gemini AI.'
+        'You are offline. Reconnect to analyze voice notes with Live AI.'
       );
     }
 
-    const maxBytes = 18 * 1024 * 1024;
+    const maxBytes = 14 * 1024 * 1024;
     if (file.size > maxBytes) {
       throw new TranslationError(
         'api_error',
-        'Audio file is too large (max 18 MB for inline Gemini analysis).'
+        'Audio file is too large (max 14 MB for inline voice note analysis).'
       );
     }
 
     const started = performance.now();
     const base64Audio = await fileToBase64(file);
     const mimeType = resolveAudioMimeType(file);
+    const trimmedKey = options.apiKey.trim();
+
+    // Default zero-setup path: route straight to Vercel serverless /api/translate-audio
+    if (!trimmedKey) {
+      try {
+        const response = await fetch('/api/translate-audio', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            audioBase64: base64Audio,
+            mimeType,
+            englishLocale: options.englishLocale,
+            tone: options.tone,
+          }),
+        });
+        const contentType = response.headers.get('content-type') ?? '';
+        if (!contentType.includes('application/json')) {
+          throw new TranslationError(
+            'api_error',
+            'Voice note translation requires the live Vercel backend (/api/translate-audio).'
+          );
+        }
+        const payload = (await response.json()) as {
+          transcript?: string;
+          translatedText?: string;
+          suggestedReplies?: string[];
+          detectedVoiceGender?: VoiceGender;
+          latencyMs?: number;
+          error?: string;
+        };
+        if (!response.ok) {
+          throw new TranslationError(
+            'api_error',
+            payload.error || `Audio translation failed (${response.status}).`
+          );
+        }
+        const latencyMs =
+          typeof payload.latencyMs === 'number' && payload.latencyMs > 0
+            ? payload.latencyMs
+            : Math.max(1, Math.round(performance.now() - started));
+        return {
+          transcript: (payload.transcript ?? '').trim() || '(No clear speech detected)',
+          translatedText:
+            (payload.translatedText ?? '').trim() ||
+            (payload.transcript ?? '').trim() ||
+            '(No clear speech detected)',
+          suggestedReplies: Array.isArray(payload.suggestedReplies)
+            ? payload.suggestedReplies.slice(0, 2)
+            : [],
+          detectedVoiceGender: payload.detectedVoiceGender ?? 'unknown',
+          latencyMs,
+          fileName: file.name,
+        };
+      } catch (err) {
+        if (err instanceof TranslationError) throw err;
+        throw new TranslationError(
+          'api_error',
+          err instanceof Error ? err.message : 'Could not reach /api/translate-audio.'
+        );
+      }
+    }
+
     const accentLabel = getEnglishAccentLabel(options.englishLocale);
     const registerText =
       options.tone === 'formal' ? 'polite formal "usted"' : 'friendly casual "tú"';
