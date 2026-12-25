@@ -106,6 +106,15 @@ const LEGACY_SIMPLE_SESSION_ID = 'vozbridge-en-mx-history';
 const USER_HISTORY_PREFIX = 'vbridge_history_';
 const LEGACY_PURGED_FLAG = 'vbridge_legacy_history_purged_v1';
 
+type OneToOneSubMode = 'chat' | 'quick' | 'phone';
+
+function resolveOneToOneSubMode(mode: AppMode, scen: ScenarioMode): OneToOneSubMode | null {
+  if (mode === 'phone_call') return 'phone';
+  if (mode === 'face_to_face' && scen === 'market') return 'quick';
+  if (mode === 'face_to_face' && scen === 'one_to_one') return 'chat';
+  return null;
+}
+
 function purgeLegacyGlobalHistoryOnce(): void {
   if (typeof window === 'undefined') return;
   try {
@@ -286,6 +295,11 @@ export function App(): React.ReactElement {
   const [turns, setTurns] = useState<TranscriptTurn[]>(() =>
     loadUserHistory(authService.getCurrentUser())
   );
+  // Strictly isolate active output & phone call feed per 1:1 sub-mode (Chat | Quick | Phone)
+  const [activeOutputBySubMode, setActiveOutputBySubMode] = useState<
+    Record<OneToOneSubMode, TranscriptTurn | null>
+  >({ chat: null, quick: null, phone: null });
+  const [phoneTurns, setPhoneTurns] = useState<TranscriptTurn[]>([]);
   const [glossary] = useState(() => storageService.getGlossary());
 
   // Mode & Scenario State
@@ -411,6 +425,7 @@ export function App(): React.ReactElement {
     direction: 'auto' | 'en_to_es' | 'es_to_en';
     englishLocale: EnglishLocale;
     tone: MexicoTone;
+    subMode: 'chat' | 'quick';
   } | null>(null);
 
   const resolvedEnglishLocale: EnglishLocale = useMemo(
@@ -740,29 +755,41 @@ export function App(): React.ReactElement {
         setLastLatencyMs(result.latencyMs);
         setLastAdapter(result.adapter);
 
+        const targetSubMode = resolveOneToOneSubMode(cur.appMode, cur.scenario);
+
+        const isDuplicatePhoneCapture = (prev: TranscriptTurn[]) => {
+          if (cur.appMode !== 'phone_call' || prev.length === 0) return false;
+          const latest = prev[0];
+          const normalizeShort = (s: string) =>
+            s
+              .toLowerCase()
+              .replace(/[^\p{L}\p{N}\s]/gu, '')
+              .replace(/\s+/g, ' ')
+              .trim();
+          return (
+            latest.speaker === turn.speaker &&
+            turn.timestamp - latest.timestamp < 12000 &&
+            turn.sourceText.length <= 45 &&
+            normalizeShort(latest.sourceText) === normalizeShort(turn.sourceText)
+          );
+        };
+
         setTurns((prev) => {
-          // Deduplicate accidental consecutive identical short captures in Phone Mode
-          if (cur.appMode === 'phone_call' && prev.length > 0) {
-            const latest = prev[0];
-            const normalizeShort = (s: string) =>
-              s
-                .toLowerCase()
-                .replace(/[^\p{L}\p{N}\s]/gu, '')
-                .replace(/\s+/g, ' ')
-                .trim();
-            if (
-              latest.speaker === turn.speaker &&
-              turn.timestamp - latest.timestamp < 12000 &&
-              turn.sourceText.length <= 45 &&
-              normalizeShort(latest.sourceText) === normalizeShort(turn.sourceText)
-            ) {
-              return prev;
-            }
-          }
+          if (isDuplicatePhoneCapture(prev)) return prev;
           const next = [turn, ...prev].slice(0, 50);
           persistHistory(next);
           return next;
         });
+
+        if (targetSubMode === 'phone') {
+          setPhoneTurns((prev) => {
+            if (isDuplicatePhoneCapture(prev)) return prev;
+            return [turn, ...prev].slice(0, 50);
+          });
+          setActiveOutputBySubMode((prev) => ({ ...prev, phone: turn }));
+        } else if (targetSubMode === 'chat' || targetSubMode === 'quick') {
+          setActiveOutputBySubMode((prev) => ({ ...prev, [targetSubMode]: turn }));
+        }
 
         if (cur.appMode === 'face_to_face' && cur.scenario === 'group') {
           setGroupTurns((prev) => [...prev, turn].slice(-60));
@@ -1091,6 +1118,8 @@ export function App(): React.ReactElement {
     setPartyInstrumental(false);
     setPartyStatusHint(null);
     setActiveSpeaker(null);
+    setRetryPayload(null);
+    setRetryAudioPayload(null);
     setNotice(null);
     setStatus('idle');
   };
@@ -1923,6 +1952,7 @@ export function App(): React.ReactElement {
       direction: 'auto' | 'en_to_es' | 'es_to_en';
       englishLocale: EnglishLocale;
       tone: MexicoTone;
+      subMode: 'chat' | 'quick';
     }
   ) => {
     const cur = stateRef.current;
@@ -1987,6 +2017,7 @@ export function App(): React.ReactElement {
         persistHistory(next);
         return next;
       });
+      setActiveOutputBySubMode((prev) => ({ ...prev, [params.subMode]: turn }));
       if (cur.currentUser) {
         authService.recordTranslationActivity(cur.currentUser.id);
       }
@@ -2064,6 +2095,7 @@ export function App(): React.ReactElement {
       direction: dir,
       englishLocale: cur.resolvedEnglishLocale,
       tone: effectiveTone,
+      subMode: cur.scenario === 'market' ? 'quick' : 'chat',
     });
   };
 
@@ -2156,6 +2188,8 @@ export function App(): React.ReactElement {
   const handleClearHistory = () => {
     setTurns([]);
     setGroupTurns([]);
+    setPhoneTurns([]);
+    setActiveOutputBySubMode({ chat: null, quick: null, phone: null });
     try {
       if (currentUser) {
         window.localStorage.removeItem(`${USER_HISTORY_PREFIX}${currentUser.id}`);
@@ -2210,6 +2244,7 @@ export function App(): React.ReactElement {
     };
     setLastAdapter('phrasebook');
     setLastLatencyMs(1);
+    setActiveOutputBySubMode((prev) => ({ ...prev, quick: turn }));
     setTurns((prev) => {
       const next = [turn, ...prev].slice(0, 50);
       persistHistory(next);
@@ -2282,6 +2317,8 @@ export function App(): React.ReactElement {
     chunkerRef.current?.reset(true);
     groupChunkerRef.current?.reset(true);
     setTurns(loadUserHistory(nextUser));
+    setActiveOutputBySubMode({ chat: null, quick: null, phone: null });
+    setPhoneTurns([]);
     setGroupTurns([]);
     setClearedGroupBackup(null);
     setEnrolledSpeakers([]);
@@ -2317,7 +2354,8 @@ export function App(): React.ReactElement {
     setCurrentUser(null);
   };
 
-  const latestTurn = turns[0] ?? null;
+  const latestTurn = activeOutputBySubMode.chat;
+  const quickTurn = activeOutputBySubMode.quick;
   const isListeningEn =
     activeSpeaker === 'en' && (status === 'listening' || status === 'echo_guard');
   const isListeningEs =
@@ -2655,6 +2693,7 @@ export function App(): React.ReactElement {
                         direction: audio.direction,
                         englishLocale: audio.englishLocale,
                         tone: audio.tone,
+                        subMode: audio.subMode,
                       });
                       return;
                     }
@@ -2729,7 +2768,7 @@ export function App(): React.ReactElement {
               detectedMedianHz={detectedMedianHz}
               autoTranslateCaller={autoTranslateCaller}
               onToggleAutoTranslateCaller={() => setAutoTranslateCaller((v) => !v)}
-              callerTurns={turns}
+              callerTurns={phoneTurns}
               isTranslating={isTranslating}
               hasApiKey={isMasterAdmin && settings.geminiApiKey.trim().length > 0}
               audioResult={audioResult}
@@ -2810,7 +2849,7 @@ export function App(): React.ReactElement {
           />
         ) : scenario === 'market' ? (
           <MarketModeStage
-            latestTurn={latestTurn}
+            latestTurn={quickTurn}
             status={status}
             cardFlipped={cardFlipped}
             trimmedLiveSpeech={fullBufferedText.length >= 3 ? fullBufferedText : ''}
@@ -2819,12 +2858,12 @@ export function App(): React.ReactElement {
             onTranslateLiveNow={() => void handleTranslateBufferNow()}
             onToggleFlip={() => setCardFlipped((f) => !f)}
             onSpeakLoud={() => {
-              if (latestTurn) {
+              if (quickTurn) {
                 speakText(
-                  latestTurn.translatedText,
-                  latestTurn.targetLocale,
+                  quickTurn.translatedText,
+                  quickTurn.targetLocale,
                   true,
-                  latestTurn.detectedVoiceGender,
+                  quickTurn.detectedVoiceGender,
                   settings.ttsRate
                 );
               } else {

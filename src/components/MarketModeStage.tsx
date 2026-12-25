@@ -116,27 +116,37 @@ export const MarketModeStage: React.FC<MarketModeStageProps> = ({
         </span>
       </div>
 
-      {/* Oversized High-Contrast Arm's-Length Flash-Card */}
-      <div className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-1.5 overflow-y-auto">
-        {latestTurn ? (
-          <>
-            <p className="text-3xl sm:text-4xl font-extrabold leading-tight tracking-tight break-words text-amber-300">
-              {latestTurn.translatedText}
-            </p>
-            <p className="text-xs opacity-80 vb-text-secondary mt-1.5 line-clamp-2 break-words">
-              {latestTurn.sourceText}
-            </p>
-          </>
-        ) : (
-          <div className="space-y-1">
-            <p className="text-3xl sm:text-4xl font-extrabold leading-tight tracking-tight text-amber-300">
-              ¿Cuánto cuesta?
-            </p>
-            <p className="text-xs opacity-80 vb-text-secondary">
-              {t.market.emptyHint}
-            </p>
-          </div>
-        )}
+      {/* Oversized High-Contrast Arm's-Length Flash-Card (auto-scales & scrolls for long text) */}
+      <div className="flex-1 min-h-0 overflow-y-auto flex flex-col px-1.5">
+        <div className="my-auto w-full text-center py-1">
+          {latestTurn ? (
+            <>
+              <p
+                className={`font-extrabold tracking-tight break-words text-amber-300 ${
+                  latestTurn.translatedText.length > 90
+                    ? 'text-base sm:text-lg leading-snug text-left'
+                    : latestTurn.translatedText.length > 36
+                      ? 'text-xl sm:text-2xl leading-snug'
+                      : 'text-3xl sm:text-4xl leading-tight'
+                }`}
+              >
+                {latestTurn.translatedText}
+              </p>
+              <p className="text-xs opacity-80 vb-text-secondary mt-1.5 line-clamp-2 break-words">
+                {latestTurn.sourceText}
+              </p>
+            </>
+          ) : (
+            <div className="space-y-1">
+              <p className="text-3xl sm:text-4xl font-extrabold leading-tight tracking-tight text-amber-300">
+                ¿Cuánto cuesta?
+              </p>
+              <p className="text-xs opacity-80 vb-text-secondary">
+                {t.market.emptyHint}
+              </p>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Compact Noise-Filtered Live Capture Bar (only when actively capturing speech) */}
