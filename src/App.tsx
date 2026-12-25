@@ -85,6 +85,7 @@ import {
   setAdminAccessCode,
 } from './components/AccessCodeGate';
 import { AuthUser, MASTER_ADMIN_USERNAME, authService } from './services/authService';
+import { analyticsService, mapMexicoToneToUsageTone } from './services/analyticsService';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
   EnrolledSpeaker,
@@ -793,6 +794,14 @@ export function App(): React.ReactElement {
         if (cur.currentUser) {
           authService.recordTranslationActivity(cur.currentUser.id);
         }
+        if (targetSubMode) {
+          void analyticsService.logEvent({
+            event_type: 'translate_1to1',
+            mode: targetSubMode,
+            tone: mapMexicoToneToUsageTone(effectiveTone),
+            user: cur.currentUser,
+          });
+        }
 
         setRetryPayload(null);
         setNotice((prev) =>
@@ -835,6 +844,12 @@ export function App(): React.ReactElement {
           autoDetect: options.autoDetect,
           detectedVoiceGender: options.detectedVoiceGender,
           skipAutoSpeak: options.skipAutoSpeak,
+        });
+        void analyticsService.logEvent({
+          event_type: 'translate_error',
+          mode: resolveOneToOneSubMode(cur.appMode, cur.scenario) ?? 'chat',
+          tone: mapMexicoToneToUsageTone(effectiveTone),
+          user: cur.currentUser,
         });
         if (err instanceof TranslationError) {
           if (err.code === 'missing_key') {
@@ -1279,6 +1294,12 @@ export function App(): React.ReactElement {
 
     setNotice(null);
     setGroupFeedPaused(false);
+    void analyticsService.logEvent({
+      event_type: 'group_start',
+      mode: 'group',
+      tone: mapMexicoToneToUsageTone(tone),
+      user: currentUser,
+    });
     if (!ttsService.isUnlocked()) {
       ttsService.unlockAudio(false);
     }
@@ -1471,6 +1492,11 @@ export function App(): React.ReactElement {
     if (started) {
       setPartyListening(true);
       setStatus('listening');
+      void analyticsService.logEvent({
+        event_type: 'party_start',
+        mode: 'party',
+        user: currentUser,
+      });
     } else {
       stopPartySessionCleanly();
     }
@@ -2015,6 +2041,12 @@ export function App(): React.ReactElement {
       if (cur.currentUser) {
         authService.recordTranslationActivity(cur.currentUser.id);
       }
+      void analyticsService.logEvent({
+        event_type: 'translate_1to1',
+        mode: params.subMode,
+        tone: mapMexicoToneToUsageTone(params.tone),
+        user: cur.currentUser,
+      });
 
       setPipelineStage('ready');
       if (cur.settings.autoSpeak) {
@@ -2047,6 +2079,12 @@ export function App(): React.ReactElement {
       }
       // Cache recorded Blob so tapping Retry immediately re-submits without re-recording
       setRetryAudioPayload({ blob, ...params });
+      void analyticsService.logEvent({
+        event_type: 'translate_error',
+        mode: params.subMode,
+        tone: mapMexicoToneToUsageTone(params.tone),
+        user: cur.currentUser,
+      });
       setNotice({
         kind: err instanceof TranslationError && err.code === 'offline' ? 'offline' : 'api_error',
         title: 'Voice translation error',
@@ -2239,6 +2277,12 @@ export function App(): React.ReactElement {
     setLastAdapter('phrasebook');
     setLastLatencyMs(1);
     setActiveOutputBySubMode((prev) => ({ ...prev, quick: turn }));
+    void analyticsService.logEvent({
+      event_type: 'translate_1to1',
+      mode: 'quick',
+      tone: 'direct',
+      user: currentUser,
+    });
     setTurns((prev) => {
       const next = [turn, ...prev].slice(0, 50);
       persistHistory(next);
@@ -2337,6 +2381,11 @@ export function App(): React.ReactElement {
   const handleAuthenticated = (user: AuthUser) => {
     wipeSessionWorkspace(user);
     setCurrentUser(user);
+    void analyticsService.logEvent({
+      event_type: 'session_start',
+      mode: 'chat',
+      user,
+    });
     // Registered users see the guide ONCE (vbridge_guide_seen_${user.id}); Guests see it on every Guest entry
     setWelcomeGuideOpen(shouldShowOnboardingGuide(user));
     if (user.preferredAccent && user.preferredAccent !== settings.englishAccent) {

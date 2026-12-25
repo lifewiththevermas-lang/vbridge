@@ -3,9 +3,11 @@ import {
   AlertCircle,
   ArrowLeft,
   Ban,
+  BarChart3,
   Check,
   CheckCircle2,
   Copy,
+  Database,
   Download,
   Eye,
   EyeOff,
@@ -34,6 +36,11 @@ import {
   resetRequestService,
 } from '../services/resetRequestService';
 import { storageService } from '../services/storageService';
+import {
+  USAGE_EVENTS_SQL,
+  WeeklyAnalyticsSummary,
+  analyticsService,
+} from '../services/analyticsService';
 import { CustomDropdown, DropdownOption } from './CustomDropdown';
 import { AppDisclaimer } from './AppDisclaimer';
 
@@ -45,7 +52,7 @@ interface AdminConsoleProps {
   onDeviceRevoked?: () => void;
 }
 
-type AdminTab = 'overview' | 'users' | 'security' | 'system';
+type AdminTab = 'overview' | 'analytics' | 'users' | 'security' | 'system';
 
 const ACCENT_OPTIONS: DropdownOption<EnglishAccent>[] = ENGLISH_ACCENT_OPTIONS.map((o) => ({
   value: o.value,
@@ -80,6 +87,9 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   const [users, setUsers] = useState<AuthUser[]>([]);
   const [resetRequests, setResetRequests] = useState<PasswordResetRequest[]>([]);
   const [banner, setBanner] = useState<{ ok: boolean; text: string } | null>(null);
+  const [analytics, setAnalytics] = useState<WeeklyAnalyticsSummary | null>(null);
+  const [analyticsLoading, setAnalyticsLoading] = useState(false);
+  const [copiedSql, setCopiedSql] = useState(false);
 
   // Modals inside Admin
   const [tempPassModal, setTempPassModal] = useState<{
@@ -103,9 +113,20 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
 
   const importInputRef = useRef<HTMLInputElement>(null);
 
+  const refreshAnalytics = async () => {
+    setAnalyticsLoading(true);
+    try {
+      const summary = await analyticsService.fetchWeeklySummary();
+      setAnalytics(summary);
+    } finally {
+      setAnalyticsLoading(false);
+    }
+  };
+
   const refreshData = () => {
     setUsers(authService.getUsers());
     setResetRequests(resetRequestService.getRequests());
+    void refreshAnalytics();
   };
 
   useEffect(() => {
@@ -589,10 +610,11 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
 
       <main className="flex-1 w-full max-w-5xl mx-auto px-3 sm:px-4 pt-4 space-y-4">
         {/* Tabs */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-2xl vb-subtle">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 p-1 rounded-2xl vb-subtle">
           {(
             [
               { id: 'overview', label: 'Overview' },
+              { id: 'analytics', label: 'Usage Analytics' },
               { id: 'users', label: `Users (${users.length})` },
               { id: 'security', label: 'Security' },
               { id: 'system', label: 'System & Data' },
@@ -601,7 +623,10 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
             <button
               key={t.id}
               type="button"
-              onClick={() => setTab(t.id)}
+              onClick={() => {
+                setTab(t.id);
+                if (t.id === 'analytics') void refreshAnalytics();
+              }}
               className={`min-h-[44px] rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
                 tab === t.id
                   ? 'bg-indigo-500 text-white shadow'
@@ -631,6 +656,204 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
             >
               <X className="w-4 h-4" />
             </button>
+          </div>
+        )}
+
+        {/* ---- USAGE ANALYTICS TAB (Admin-Only, Privacy-Safe Non-PII) ---- */}
+        {tab === 'analytics' && (
+          <div className="space-y-4">
+            <div className="vb-card rounded-2xl p-4 sm:p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-teal-500/15 border border-teal-400/40 flex items-center justify-center text-teal-300">
+                    <BarChart3 className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-sm sm:text-base font-extrabold">
+                      Usage Analytics (Last 7 Days)
+                    </h2>
+                    <p className="text-[11px] vb-text-muted">
+                      Privacy-safe counters only • Zero transcripts, audio, or emails logged
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10.5px] font-bold ${
+                      analytics?.source === 'supabase'
+                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/40'
+                        : 'bg-amber-500/15 text-amber-300 border-amber-400/40'
+                    }`}
+                  >
+                    <Database className="w-3 h-3" />
+                    {analytics?.source === 'supabase'
+                      ? 'Supabase Live'
+                      : analytics?.tableMissing
+                        ? 'Local Fallback (Run SQL Setup)'
+                        : 'Local Device Preview'}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={analyticsLoading}
+                    onClick={() => void refreshAnalytics()}
+                    className="h-8 px-2.5 rounded-xl vb-subtle hover:border-teal-400/60 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${analyticsLoading ? 'animate-spin' : ''}`} />
+                    Refresh
+                  </button>
+                </div>
+              </div>
+
+              {/* Top KPI Row */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="vb-subtle rounded-2xl p-3.5">
+                  <div className="text-[10.5px] font-bold uppercase vb-text-muted">
+                    Weekly Active Users
+                  </div>
+                  <div className="text-2xl sm:text-3xl font-extrabold text-teal-400 mt-1 tabular-nums">
+                    {analytics?.weeklyActiveUsers ?? 0}
+                  </div>
+                  <div className="text-[10px] vb-text-muted mt-0.5">Unique hashed keys (7d)</div>
+                </div>
+
+                <div className="vb-subtle rounded-2xl p-3.5">
+                  <div className="text-[10.5px] font-bold uppercase vb-text-muted">
+                    Returning Users
+                  </div>
+                  <div className="text-2xl sm:text-3xl font-extrabold text-indigo-400 mt-1 tabular-nums">
+                    {analytics?.returningUsers ?? 0}
+                  </div>
+                  <div className="text-[10px] vb-text-muted mt-0.5">Active ≥ 2 distinct days</div>
+                </div>
+
+                <div className="vb-subtle rounded-2xl p-3.5">
+                  <div className="text-[10.5px] font-bold uppercase vb-text-muted">
+                    Errors / Timeouts
+                  </div>
+                  <div className="text-2xl sm:text-3xl font-extrabold text-rose-400 mt-1 tabular-nums">
+                    {analytics?.errorCount ?? 0}
+                  </div>
+                  <div className="text-[10px] vb-text-muted mt-0.5">translate_error (7d)</div>
+                </div>
+
+                <div className="vb-subtle rounded-2xl p-3.5">
+                  <div className="text-[10.5px] font-bold uppercase vb-text-muted">
+                    Total Events
+                  </div>
+                  <div className="text-2xl sm:text-3xl font-extrabold text-amber-400 mt-1 tabular-nums">
+                    {analytics?.totalEvents ?? 0}
+                  </div>
+                  <div className="text-[10px] vb-text-muted mt-0.5">Non-PII counters (7d)</div>
+                </div>
+              </div>
+
+              {/* Mode Breakdown & Tone Usage */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="vb-subtle rounded-2xl p-4 space-y-2.5">
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider vb-text-muted">
+                    Mode Breakdown
+                  </h3>
+                  {(() => {
+                    const mb = analytics?.modeBreakdown ?? {
+                      chat: 0,
+                      quick: 0,
+                      phone: 0,
+                      group: 0,
+                      party: 0,
+                    };
+                    const maxVal = Math.max(1, ...Object.values(mb));
+                    const items: Array<{ label: string; count: number; color: string }> = [
+                      { label: '1:1 Chat', count: mb.chat, color: 'bg-teal-400' },
+                      { label: '1:1 Quick', count: mb.quick, color: 'bg-amber-400' },
+                      { label: '1:1 Phone', count: mb.phone, color: 'bg-sky-400' },
+                      { label: 'Group', count: mb.group, color: 'bg-indigo-400' },
+                      { label: 'Party', count: mb.party, color: 'bg-violet-400' },
+                    ];
+                    return items.map((item) => (
+                      <div key={item.label} className="space-y-1">
+                        <div className="flex items-center justify-between text-xs font-semibold tabular-nums">
+                          <span>{item.label}</span>
+                          <span className="vb-text-secondary">{item.count}</span>
+                        </div>
+                        <div className="h-2 rounded-full bg-slate-800/80 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full ${item.color} transition-all`}
+                            style={{ width: `${Math.round((item.count / maxVal) * 100)}%` }}
+                          />
+                        </div>
+                      </div>
+                    ));
+                  })()}
+                </div>
+
+                <div className="vb-subtle rounded-2xl p-4 space-y-2.5">
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider vb-text-muted">
+                    Tone Usage
+                  </h3>
+                  {(() => {
+                    const tb = analytics?.toneBreakdown ?? { tu: 0, usted: 0, direct: 0 };
+                    const maxVal = Math.max(1, ...Object.values(tb));
+                    const items: Array<{ label: string; count: number; color: string }> = [
+                      { label: 'Tú (Casual)', count: tb.tu, color: 'bg-amber-400' },
+                      { label: 'Usted (Formal)', count: tb.usted, color: 'bg-teal-400' },
+                      { label: 'Direct (Quick)', count: tb.direct, color: 'bg-indigo-400' },
+                    ];
+                    return items.map((item) => (
+                      <div key={item.label} className="space-y-1">
+                        <div className="flex items-center justify-between text-xs font-semibold tabular-nums">
+                          <span>{item.label}</span>
+                          <span className="vb-text-secondary">{item.count}</span>
+                        </div>
+                        <div className="h-2 rounded-full bg-slate-800/80 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full ${item.color} transition-all`}
+                            style={{ width: `${Math.round((item.count / maxVal) * 100)}%` }}
+                          />
+                        </div>
+                      </div>
+                    ));
+                  })()}
+                </div>
+              </div>
+
+              {/* Supabase SQL & RLS Setup Helper */}
+              <div className="rounded-2xl border border-slate-700/70 bg-slate-900/50 p-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-teal-300">
+                    Supabase `usage_events` Table + RLS SQL
+                  </span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(USAGE_EVENTS_SQL);
+                        setCopiedSql(true);
+                        setTimeout(() => setCopiedSql(false), 2000);
+                      } catch {
+                        // ignore clipboard block
+                      }
+                    }}
+                    className="h-7 px-2.5 rounded-lg vb-card hover:border-teal-400/60 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    {copiedSql ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        Copied SQL
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        Copy SQL
+                      </>
+                    )}
+                  </button>
+                </div>
+                <pre className="text-[10.5px] leading-relaxed font-mono text-slate-300 overflow-x-auto max-h-40 overflow-y-auto p-2.5 rounded-xl bg-slate-950/70 border border-slate-800">
+                  {USAGE_EVENTS_SQL}
+                </pre>
+              </div>
+            </div>
           </div>
         )}
 
