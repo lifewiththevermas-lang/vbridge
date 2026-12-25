@@ -72,9 +72,10 @@ import {
   InstallShareModal,
 } from './components/InstallShareModal';
 import {
-  WELCOME_GUIDE_STORAGE_KEY,
-  WelcomeGuideModal,
-} from './components/WelcomeGuideModal';
+  OnboardingGuideModal,
+  markOnboardingGuideSeen,
+  shouldShowOnboardingGuide,
+} from './components/OnboardingGuideModal';
 import {
   AccessCodeGate,
   getActiveAccessCode,
@@ -177,25 +178,17 @@ function getResetTokenFromUrl(): string | null {
 
 export function App(): React.ReactElement {
   const { lang: uiLang, setLang: setUiLang, t } = useLanguage();
-  const [welcomeGuideOpen, setWelcomeGuideOpen] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem(WELCOME_GUIDE_STORAGE_KEY) !== 'true';
-    } catch {
-      return false;
-    }
-  });
-  const handleCloseWelcomeGuide = () => {
-    setWelcomeGuideOpen(false);
-    try {
-      window.localStorage.setItem(WELCOME_GUIDE_STORAGE_KEY, 'true');
-    } catch {
-      // ignore storage errors
-    }
-  };
   // Authentication & Hidden Admin Route Guard
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(() =>
     authService.getCurrentUser()
   );
+  const [welcomeGuideOpen, setWelcomeGuideOpen] = useState<boolean>(() =>
+    shouldShowOnboardingGuide(authService.getCurrentUser())
+  );
+  const handleCloseWelcomeGuide = () => {
+    setWelcomeGuideOpen(false);
+    markOnboardingGuideSeen(currentUser);
+  };
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(checkIsAdminRoute);
   const [resetTokenParam, setResetTokenParam] = useState<string | null>(getResetTokenFromUrl);
   const [supabaseRecoveryActive, setSupabaseRecoveryActive] = useState<boolean>(() => {
@@ -236,6 +229,7 @@ export function App(): React.ReactElement {
           true
         );
         setCurrentUser(user);
+        setWelcomeGuideOpen(shouldShowOnboardingGuide(user));
       }
     });
     return () => {
@@ -2343,6 +2337,8 @@ export function App(): React.ReactElement {
   const handleAuthenticated = (user: AuthUser) => {
     wipeSessionWorkspace(user);
     setCurrentUser(user);
+    // Registered users see the guide ONCE (vbridge_guide_seen_${user.id}); Guests see it on every Guest entry
+    setWelcomeGuideOpen(shouldShowOnboardingGuide(user));
     if (user.preferredAccent && user.preferredAccent !== settings.englishAccent) {
       updateSettings({ englishAccent: user.preferredAccent });
     }
@@ -2350,6 +2346,7 @@ export function App(): React.ReactElement {
 
   const handleUserLogout = () => {
     wipeSessionWorkspace(null);
+    setWelcomeGuideOpen(false);
     authService.logoutUser();
     setCurrentUser(null);
   };
@@ -4070,7 +4067,7 @@ export function App(): React.ReactElement {
           </div>
         </div>
       )}
-      <WelcomeGuideModal open={welcomeGuideOpen} onClose={handleCloseWelcomeGuide} />
+      <OnboardingGuideModal open={welcomeGuideOpen} onClose={handleCloseWelcomeGuide} />
       <InstallShareModal
         open={installModalOpen}
         onClose={() => setInstallModalOpen(false)}

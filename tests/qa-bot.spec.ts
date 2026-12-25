@@ -330,8 +330,12 @@ test.describe('Bot 2 — Security, Auth & Tenant Isolation', () => {
     await page.getByRole('button', { name: /Open settings|Abrir ajustes/i }).click();
     await page.getByRole('button', { name: /Sign Out|Log Out|Cerrar sesión/i }).click();
 
-    // Re-enter fresh Guest session B -> verify 1:1 output & history are completely wiped (History 0)
+    // Re-enter fresh Guest session B -> dismiss guest onboarding guide -> verify 1:1 output & history are completely wiped (History 0)
     await page.getByRole('button', { name: /Continue as Guest|Continuar como invitado/i }).click();
+    const startBtnB = page.getByRole('button', { name: /Start Translating|Comenzar a traducir/i });
+    if (await startBtnB.isVisible({ timeout: 2500 }).catch(() => false)) {
+      await startBtnB.click();
+    }
     await expect(page.getByText('¿Cuánto cuesta esto?')).toHaveCount(0);
     await expect(page.getByRole('button', { name: /History \(0\)|Historial \(0\)/i })).toBeVisible();
 
