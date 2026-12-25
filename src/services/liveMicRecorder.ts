@@ -110,8 +110,8 @@ export class LiveMicRecorder {
       let recorder: MediaRecorder;
       try {
         recorder = preferred
-          ? new MediaRecorder(stream, { mimeType: preferred, audioBitsPerSecond: 32000 })
-          : new MediaRecorder(stream, { audioBitsPerSecond: 32000 });
+          ? new MediaRecorder(stream, { mimeType: preferred, audioBitsPerSecond: 24000 })
+          : new MediaRecorder(stream, { audioBitsPerSecond: 24000 });
       } catch {
         recorder = preferred
           ? new MediaRecorder(stream, { mimeType: preferred })

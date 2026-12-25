@@ -990,7 +990,8 @@ class TranslationOrchestrator {
     const base64Audio = await fileToBase64(file);
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 12_000);
+    const timeoutMs = options.timeoutMs ?? 25_000;
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await fetch('/api/translate-audio', {
         method: 'POST',
@@ -1024,10 +1025,16 @@ class TranslationOrchestrator {
       };
 
       if (!response.ok) {
+        if (response.status === 401 || response.status === 403) {
+          throw new TranslationError(
+            'api_error',
+            payload.error || `Gemini API key rejected (HTTP ${response.status}).`
+          );
+        }
         throw new TranslationError(
           'api_error',
           response.status === 429
-            ? 'Rate limited (429) — wait a few seconds and try again.'
+            ? 'Rate limited (429) — wait a few seconds and tap Retry.'
             : payload.error || `Audio translation failed (HTTP ${response.status}).`
         );
       }
@@ -1065,9 +1072,10 @@ class TranslationOrchestrator {
     } catch (err) {
       if (err instanceof TranslationError) throw err;
       if (err instanceof DOMException && err.name === 'AbortError') {
+        const secs = Math.round(timeoutMs / 1000);
         throw new TranslationError(
           'api_error',
-          'Audio translation timed out (12s). Please tap to retry.'
+          `Audio translation timed out (${secs}s). Tap Retry to send again.`
         );
       }
       throw new TranslationError(

@@ -109,6 +109,7 @@ export default async function handler(
         : `AUTO-DETECT LANGUAGE: Detect whether the speaker spoke English (${accentLabel}) or Mexican Spanish (es-MX). If English -> translate into natural ${registerText} (es-MX). If Spanish -> translate into natural ${accentLabel} (${englishLocale}).`;
 
   const started = Date.now();
+  const uploadBytes = Math.round((audioBase64.length * 3) / 4);
   try {
     const ai = new GoogleGenAI({ apiKey });
     const interaction = await ai.interactions.create({
@@ -200,6 +201,10 @@ export default async function handler(
     const detectedSourceLocale = parsed.detectedSourceLocale || fallbackSource;
     const resolvedTargetLocale = parsed.resolvedTargetLocale || fallbackTarget;
 
+    console.info(
+      `[translate-audio] ok uploadBytes=${uploadBytes} mime=${mimeType} latencyMs=${latencyMs} dir=${direction}`
+    );
+
     res.status(200).json({
       transcript,
       translatedText: translatedText || transcript,
@@ -208,8 +213,47 @@ export default async function handler(
       suggestedReplies,
       detectedVoiceGender: parsed.detectedVoiceGender ?? 'unknown',
       latencyMs,
+      uploadBytes,
     });
-  } catch {
-    res.status(502).json({ error: 'Translation unavailable, please try again.' });
+  } catch (err) {
+    const latencyMs = Math.max(1, Date.now() - started);
+    const errObj = err as { status?: number; code?: number; message?: string };
+    const status =
+      typeof errObj?.status === 'number'
+        ? errObj.status
+        : typeof errObj?.code === 'number'
+          ? errObj.code
+          : 502;
+    const rawMsg = err instanceof Error ? err.message : 'Unknown upstream error';
+    console.error(
+      `[translate-audio] failed status=${status} uploadBytes=${uploadBytes} mime=${mimeType} latencyMs=${latencyMs} error=${rawMsg}`
+    );
+
+    if (status === 429) {
+      res.status(429).json({
+        error: 'Rate limited (429) — please wait a few seconds and tap Retry.',
+        code: 'rate_limited',
+        latencyMs,
+        uploadBytes,
+      });
+      return;
+    }
+
+    if (status === 401 || status === 403) {
+      res.status(status).json({
+        error: `Gemini API key rejected (HTTP ${status}).`,
+        code: 'invalid_api_key',
+        latencyMs,
+        uploadBytes,
+      });
+      return;
+    }
+
+    res.status(status >= 400 && status < 600 ? status : 502).json({
+      error: `Audio translation failed (HTTP ${status}). Please tap Retry.`,
+      code: 'upstream_error',
+      latencyMs,
+      uploadBytes,
+    });
   }
 }

@@ -406,6 +406,12 @@ export function App(): React.ReactElement {
     detectedVoiceGender?: VoiceGender;
     skipAutoSpeak?: boolean;
   } | null>(null);
+  const [retryAudioPayload, setRetryAudioPayload] = useState<{
+    blob: Blob;
+    direction: 'auto' | 'en_to_es' | 'es_to_en';
+    englishLocale: EnglishLocale;
+    tone: MexicoTone;
+  } | null>(null);
 
   const resolvedEnglishLocale: EnglishLocale = useMemo(
     () => resolveEnglishLocale(settings.englishAccent),
@@ -1911,44 +1917,30 @@ export function App(): React.ReactElement {
     setStatus('idle');
   };
 
-  const handleFinalizeOneToOneAudio = async () => {
-    const recorder = liveMicRecorderRef.current;
-    if (!recorder || !recorder.isRunning()) return;
-
-    const cur = stateRef.current;
-    const effectiveTone: MexicoTone =
-      cur.appMode === 'face_to_face' && cur.scenario === 'market' ? 'direct' : cur.tone;
-    const dir = oneToOneDirection;
-
-    const rec = await recorder.stop();
-    setLiveMicLevel(0);
-    setActiveSpeaker(null);
-
-    if (!rec || rec.blob.size < 350 || rec.durationMs < 250) {
-      setPipelineStage('ready');
-      setStatus('idle');
-      setNotice({
-        kind: 'api_error',
-        title: 'No speech detected',
-        message: 'Could not hear speech — tap Speak and talk clearly near the microphone.',
-      });
-      return;
+  const submitOneToOneAudioBlob = async (
+    blob: Blob,
+    params: {
+      direction: 'auto' | 'en_to_es' | 'es_to_en';
+      englishLocale: EnglishLocale;
+      tone: MexicoTone;
     }
-
+  ) => {
+    const cur = stateRef.current;
     setIsTranslating(true);
     setPipelineStage('uploading');
     setStatus('translating');
+    setNotice(null);
 
     const stageTimer = setTimeout(() => {
       setPipelineStage((prev) => (prev === 'uploading' ? 'translating' : prev));
     }, 300);
 
     try {
-      const data = await translationService.translateLiveAudioBlob(rec.blob, {
-        direction: dir,
-        englishLocale: cur.resolvedEnglishLocale,
-        tone: effectiveTone,
-        timeoutMs: 12_000,
+      const data = await translationService.translateLiveAudioBlob(blob, {
+        direction: params.direction,
+        englishLocale: params.englishLocale,
+        tone: params.tone,
+        timeoutMs: 25_000,
       });
       clearTimeout(stageTimer);
 
@@ -1973,7 +1965,7 @@ export function App(): React.ReactElement {
         translatedText: data.translatedText,
         adapter: 'gemini',
         latencyMs: data.latencyMs,
-        tone: effectiveTone,
+        tone: params.tone,
         detectedVoiceGender: data.detectedVoiceGender,
         spokenVoiceGender: voiceSelection.matchedGender,
         spokenVoiceName: voiceSelection.voice?.name,
@@ -1988,6 +1980,7 @@ export function App(): React.ReactElement {
 
       setLastLatencyMs(data.latencyMs);
       setLastAdapter('gemini');
+      setRetryAudioPayload(null);
       setNotice(null);
       setTurns((prev) => {
         const next = [turn, ...prev].slice(0, 50);
@@ -2020,14 +2013,17 @@ export function App(): React.ReactElement {
         msg.includes('404')
       ) {
         liveAudioBackendAvailableRef.current = false;
+        setRetryAudioPayload(null);
         setPipelineStage('ready');
         setStatus('idle');
-        const fallbackSide: SpeakerSide = dir === 'es_to_en' ? 'local' : 'en';
+        const fallbackSide: SpeakerSide = params.direction === 'es_to_en' ? 'local' : 'en';
         handleSpeakButton(fallbackSide);
         return;
       }
+      // Cache recorded Blob so tapping Retry immediately re-submits without re-recording
+      setRetryAudioPayload({ blob, ...params });
       setNotice({
-        kind: 'api_error',
+        kind: err instanceof TranslationError && err.code === 'offline' ? 'offline' : 'api_error',
         title: 'Voice translation error',
         message: msg,
       });
@@ -2037,6 +2033,38 @@ export function App(): React.ReactElement {
       clearTimeout(stageTimer);
       setIsTranslating(false);
     }
+  };
+
+  const handleFinalizeOneToOneAudio = async () => {
+    const recorder = liveMicRecorderRef.current;
+    if (!recorder || !recorder.isRunning()) return;
+
+    const cur = stateRef.current;
+    const effectiveTone: MexicoTone =
+      cur.appMode === 'face_to_face' && cur.scenario === 'market' ? 'direct' : cur.tone;
+    const dir = oneToOneDirection;
+
+    const rec = await recorder.stop();
+    setLiveMicLevel(0);
+    setActiveSpeaker(null);
+
+    if (!rec || rec.blob.size < 350 || rec.durationMs < 250) {
+      setRetryAudioPayload(null);
+      setPipelineStage('ready');
+      setStatus('idle');
+      setNotice({
+        kind: 'api_error',
+        title: 'No speech detected',
+        message: 'Could not hear speech — tap Speak and talk clearly near the microphone.',
+      });
+      return;
+    }
+
+    await submitOneToOneAudioBlob(rec.blob, {
+      direction: dir,
+      englishLocale: cur.resolvedEnglishLocale,
+      tone: effectiveTone,
+    });
   };
 
   const handleToggleOneToOneAutoMic = async () => {
@@ -2267,6 +2295,7 @@ export function App(): React.ReactElement {
     setLastAdapter(null);
     setCardFlipped(false);
     setRetryPayload(null);
+    setRetryAudioPayload(null);
     setIsTranslating(false);
     setOpenSheet('none');
     setSettingsOpen(false);
@@ -2613,21 +2642,37 @@ export function App(): React.ReactElement {
             <span className="truncate font-semibold">{notice.message}</span>
           </div>
           <div className="flex items-center gap-1 shrink-0">
-            {retryPayload && (notice.kind === 'offline' || notice.kind === 'api_error') && (
-              <button
-                type="button"
-                onClick={() => {
-                  const payload = retryPayload;
-                  setRetryPayload(null);
-                  setNotice(null);
-                  void executeTranslation(payload.text, payload);
-                }}
-                className="h-7 px-2 rounded-lg bg-teal-500 text-slate-950 font-extrabold text-[11px] cursor-pointer"
-              >
-                Retry
-              </button>
-            )}
-            {(notice.kind === 'missing_key' || notice.kind === 'api_error') && (
+            {(retryAudioPayload || retryPayload) &&
+              (notice.kind === 'offline' || notice.kind === 'api_error') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (retryAudioPayload) {
+                      const audio = retryAudioPayload;
+                      setRetryAudioPayload(null);
+                      setNotice(null);
+                      void submitOneToOneAudioBlob(audio.blob, {
+                        direction: audio.direction,
+                        englishLocale: audio.englishLocale,
+                        tone: audio.tone,
+                      });
+                      return;
+                    }
+                    if (retryPayload) {
+                      const payload = retryPayload;
+                      setRetryPayload(null);
+                      setNotice(null);
+                      void executeTranslation(payload.text, payload);
+                    }
+                  }}
+                  className="h-7 px-2.5 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 font-extrabold text-[11px] cursor-pointer"
+                >
+                  Retry
+                </button>
+              )}
+            {(notice.kind === 'missing_key' ||
+              (notice.kind === 'api_error' &&
+                /\b(401|403)\b|api key/i.test(notice.message))) && (
               <button
                 type="button"
                 onClick={() => setSettingsOpen(true)}
@@ -2638,7 +2683,10 @@ export function App(): React.ReactElement {
             )}
             <button
               type="button"
-              onClick={() => setNotice(null)}
+              onClick={() => {
+                setNotice(null);
+                setRetryAudioPayload(null);
+              }}
               aria-label="Dismiss notice"
               className="h-7 w-7 inline-flex items-center justify-center rounded-lg hover:bg-black/20 cursor-pointer"
             >
