@@ -14,6 +14,7 @@ import {
   KeyRound,
   Lock,
   LogOut,
+  MessageSquareWarning,
   RefreshCw,
   Shield,
   Trash2,
@@ -41,6 +42,13 @@ import {
   WeeklyAnalyticsSummary,
   analyticsService,
 } from '../services/analyticsService';
+import {
+  ISSUE_REPORTS_SQL,
+  IssueCategory,
+  IssueReportRecord,
+  fetchIssueReports,
+  updateIssueStatus,
+} from '../services/issueReportService';
 import { CustomDropdown, DropdownOption } from './CustomDropdown';
 import { AppDisclaimer } from './AppDisclaimer';
 
@@ -52,7 +60,7 @@ interface AdminConsoleProps {
   onDeviceRevoked?: () => void;
 }
 
-type AdminTab = 'overview' | 'analytics' | 'users' | 'security' | 'system';
+type AdminTab = 'overview' | 'analytics' | 'issues' | 'users' | 'security' | 'system';
 
 const ACCENT_OPTIONS: DropdownOption<EnglishAccent>[] = ENGLISH_ACCENT_OPTIONS.map((o) => ({
   value: o.value,
@@ -90,6 +98,13 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   const [analytics, setAnalytics] = useState<WeeklyAnalyticsSummary | null>(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [copiedSql, setCopiedSql] = useState(false);
+  const [issueReports, setIssueReports] = useState<IssueReportRecord[]>([]);
+  const [issuesSource, setIssuesSource] = useState<'supabase' | 'local_fallback'>('local_fallback');
+  const [issuesTableMissing, setIssuesTableMissing] = useState(false);
+  const [issuesLoading, setIssuesLoading] = useState(false);
+  const [issueFilter, setIssueFilter] = useState<'all' | 'open' | 'resolved'>('all');
+  const [issueSqlOpen, setIssueSqlOpen] = useState(false);
+  const [copiedIssueSql, setCopiedIssueSql] = useState(false);
 
   // Modals inside Admin
   const [tempPassModal, setTempPassModal] = useState<{
@@ -123,10 +138,31 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     }
   };
 
+  const refreshIssues = async () => {
+    setIssuesLoading(true);
+    try {
+      const res = await fetchIssueReports();
+      setIssueReports(res.reports);
+      setIssuesSource(res.source);
+      setIssuesTableMissing(res.tableMissing);
+    } finally {
+      setIssuesLoading(false);
+    }
+  };
+
+  const handleToggleIssueStatus = async (report: IssueReportRecord) => {
+    const nextStatus = report.status === 'open' ? 'resolved' : 'open';
+    setIssueReports((prev) =>
+      prev.map((r) => (r.id === report.id ? { ...r, status: nextStatus } : r))
+    );
+    await updateIssueStatus(report.id, nextStatus);
+  };
+
   const refreshData = () => {
     setUsers(authService.getUsers());
     setResetRequests(resetRequestService.getRequests());
     void refreshAnalytics();
+    void refreshIssues();
   };
 
   useEffect(() => {
@@ -610,11 +646,15 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
 
       <main className="flex-1 w-full max-w-5xl mx-auto px-3 sm:px-4 pt-4 space-y-4">
         {/* Tabs */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 p-1 rounded-2xl vb-subtle">
+        <div className="grid grid-cols-2 sm:grid-cols-6 gap-1.5 p-1 rounded-2xl vb-subtle">
           {(
             [
               { id: 'overview', label: 'Overview' },
               { id: 'analytics', label: 'Usage Analytics' },
+              {
+                id: 'issues',
+                label: `Issues (${issueReports.filter((r) => r.status === 'open').length})`,
+              },
               { id: 'users', label: `Users (${users.length})` },
               { id: 'security', label: 'Security' },
               { id: 'system', label: 'System & Data' },
@@ -626,6 +666,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               onClick={() => {
                 setTab(t.id);
                 if (t.id === 'analytics') void refreshAnalytics();
+                if (t.id === 'issues') void refreshIssues();
               }}
               className={`min-h-[44px] rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${
                 tab === t.id
@@ -852,6 +893,233 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 <pre className="text-[10.5px] leading-relaxed font-mono text-slate-300 overflow-x-auto max-h-40 overflow-y-auto p-2.5 rounded-xl bg-slate-950/70 border border-slate-800">
                   {USAGE_EVENTS_SQL}
                 </pre>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ---- ISSUES INBOX TAB (Admin-Only, Privacy-Safe) ---- */}
+        {tab === 'issues' && (
+          <div className="space-y-4">
+            <div className="vb-card rounded-2xl p-4 sm:p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-400/40 flex items-center justify-center text-amber-300">
+                    <MessageSquareWarning className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-sm sm:text-base font-extrabold">
+                      Issue Reports &amp; Feedback
+                    </h2>
+                    <p className="text-[11px] vb-text-muted">
+                      Non-PII bug reports &amp; feedback • No transcripts, audio, or emails
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10.5px] font-bold ${
+                      issuesSource === 'supabase'
+                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/40'
+                        : 'bg-amber-500/15 text-amber-300 border-amber-400/40'
+                    }`}
+                  >
+                    <Database className="w-3 h-3" />
+                    {issuesSource === 'supabase'
+                      ? 'Supabase Live'
+                      : issuesTableMissing
+                        ? 'Local Fallback (Run SQL Setup)'
+                        : 'Local Device Preview'}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={issuesLoading}
+                    onClick={() => void refreshIssues()}
+                    className="h-8 px-2.5 rounded-xl vb-subtle hover:border-teal-400/60 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${issuesLoading ? 'animate-spin' : ''}`} />
+                    Refresh
+                  </button>
+                </div>
+              </div>
+
+              {/* Filter Pills: All | Open | Resolved */}
+              <div className="flex items-center gap-1.5" role="group" aria-label="Filter issues">
+                {(
+                  [
+                    { id: 'all', label: `All (${issueReports.length})` },
+                    {
+                      id: 'open',
+                      label: `Open (${issueReports.filter((r) => r.status === 'open').length})`,
+                    },
+                    {
+                      id: 'resolved',
+                      label: `Resolved (${issueReports.filter((r) => r.status === 'resolved').length})`,
+                    },
+                  ] as const
+                ).map((f) => {
+                  const active = issueFilter === f.id;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setIssueFilter(f.id)}
+                      className={`h-8 px-3 rounded-full text-xs font-bold border transition cursor-pointer ${
+                        active
+                          ? 'bg-teal-500 text-slate-950 border-teal-400 shadow-sm'
+                          : 'vb-subtle vb-text-secondary border-transparent hover:border-slate-500'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Compact Issue Cards */}
+              {(() => {
+                const filtered = issueReports.filter((r) =>
+                  issueFilter === 'all' ? true : r.status === issueFilter
+                );
+                const catMeta: Record<IssueCategory, { label: string; cls: string }> = {
+                  audio_mic: {
+                    label: 'Audio / Mic',
+                    cls: 'bg-rose-500/15 text-rose-300 border-rose-400/40',
+                  },
+                  translation_quality: {
+                    label: 'Translation Quality',
+                    cls: 'bg-amber-500/15 text-amber-300 border-amber-400/40',
+                  },
+                  ui_layout: {
+                    label: 'UI / Layout',
+                    cls: 'bg-indigo-500/15 text-indigo-300 border-indigo-400/40',
+                  },
+                  other: {
+                    label: 'Other',
+                    cls: 'bg-slate-500/20 text-slate-300 border-slate-400/40',
+                  },
+                };
+                const modeLabelMap: Record<string, string> = {
+                  chat: '1:1 Chat',
+                  quick: '1:1 Quick',
+                  phone: '1:1 Phone',
+                  group: 'Group',
+                  party: 'Party',
+                };
+
+                if (filtered.length === 0) {
+                  return (
+                    <div className="vb-subtle rounded-2xl p-6 text-center text-xs vb-text-muted">
+                      No {issueFilter === 'all' ? '' : `${issueFilter} `}issue reports yet.
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="space-y-2.5">
+                    {filtered.map((report) => {
+                      const cm = catMeta[report.category] ?? catMeta.other;
+                      const isResolved = report.status === 'resolved';
+                      return (
+                        <article
+                          key={report.id}
+                          className={`vb-subtle rounded-2xl p-3.5 border space-y-2 ${
+                            isResolved ? 'border-emerald-500/25 opacity-80' : 'border-slate-700/70'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10.5px] font-extrabold border ${cm.cls}`}
+                              >
+                                {cm.label}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                  isResolved
+                                    ? 'bg-emerald-500/15 text-emerald-300'
+                                    : 'bg-amber-500/15 text-amber-300'
+                                }`}
+                              >
+                                {report.status}
+                              </span>
+                              <span className="text-[10.5px] vb-text-muted tabular-nums">
+                                {new Date(report.created_at).toLocaleString()}
+                              </span>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleIssueStatus(report)}
+                              className={`h-7 px-2.5 rounded-lg text-[11px] font-extrabold cursor-pointer ${
+                                isResolved
+                                  ? 'vb-card hover:border-amber-400/60 text-amber-300'
+                                  : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+                              }`}
+                            >
+                              {isResolved ? 'Reopen' : 'Mark Resolved'}
+                            </button>
+                          </div>
+
+                          <p className="text-xs sm:text-sm leading-relaxed break-words">
+                            {report.message}
+                          </p>
+
+                          <div className="text-[10.5px] vb-text-muted font-mono tabular-nums">
+                            {report.app_version} • {modeLabelMap[report.mode] ?? report.mode} •{' '}
+                            {report.ui_lang.toUpperCase()}
+                            {report.viewport ? ` • ${report.viewport}` : ''}
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+
+              {/* Collapsible Supabase issue_reports Table + RLS SQL */}
+              <div className="rounded-2xl border border-slate-700/70 bg-slate-900/50 p-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIssueSqlOpen((v) => !v)}
+                    className="text-xs font-extrabold text-teal-300 hover:underline cursor-pointer text-left"
+                  >
+                    {issueSqlOpen ? '▾' : '▸'} Supabase `issue_reports` Table + RLS SQL
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(ISSUE_REPORTS_SQL);
+                        setCopiedIssueSql(true);
+                        setTimeout(() => setCopiedIssueSql(false), 2000);
+                      } catch {
+                        // ignore clipboard block
+                      }
+                    }}
+                    className="h-7 px-2.5 rounded-lg vb-card hover:border-teal-400/60 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    {copiedIssueSql ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        Copied SQL
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        Copy SQL
+                      </>
+                    )}
+                  </button>
+                </div>
+                {issueSqlOpen && (
+                  <pre className="text-[10.5px] leading-relaxed font-mono text-slate-300 overflow-x-auto max-h-48 overflow-y-auto p-2.5 rounded-xl bg-slate-950/70 border border-slate-800">
+                    {ISSUE_REPORTS_SQL}
+                  </pre>
+                )}
               </div>
             </div>
           </div>

@@ -76,6 +76,8 @@ import {
   markOnboardingGuideSeen,
   shouldShowOnboardingGuide,
 } from './components/OnboardingGuideModal';
+import { ReportIssueModal } from './components/ReportIssueModal';
+import { APP_VERSION } from './services/issueReportService';
 import {
   AccessCodeGate,
   getActiveAccessCode,
@@ -393,8 +395,10 @@ export function App(): React.ReactElement {
   const [openSheet, setOpenSheet] = useState<'none' | 'phrases' | 'history'>('none');
   const [phraseCategory, setPhraseCategory] = useState<string>('All');
 
-  // Compact Settings Modal
+  // Compact Settings Modal & Report Issue Modal
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [reportIssueOpen, setReportIssueOpen] = useState(false);
+  const [reportToast, setReportToast] = useState<string | null>(null);
   const [showKey, setShowKey] = useState(false);
   const [testingKey, setTestingKey] = useState(false);
   const [keyTestMsg, setKeyTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -569,6 +573,7 @@ export function App(): React.ReactElement {
       if (e.key === 'Escape') {
         setSettingsOpen(false);
         setInstallModalOpen(false);
+        setReportIssueOpen(false);
         setOpenSheet('none');
       }
     };
@@ -4113,10 +4118,61 @@ export function App(): React.ReactElement {
               onUserUpdated={(updated) => setCurrentUser(updated)}
               onLogout={handleUserLogout}
             />
+
+            {/* Report an Issue / Feedback Row + Version & Studio Credit */}
+            <div className="pt-2 border-t border-slate-700/60 flex items-center justify-between gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setSettingsOpen(false);
+                  setReportIssueOpen(true);
+                }}
+                className="font-bold text-teal-400 hover:text-teal-300 hover:underline cursor-pointer text-left"
+              >
+                {uiLang === 'es' ? 'Reportar problema / Comentarios' : 'Report an Issue / Feedback'}
+              </button>
+              <span className="text-[10.5px] vb-text-muted tabular-nums shrink-0">
+                {APP_VERSION} • SUM &amp; SAN LAB
+              </span>
+            </div>
           </div>
         </div>
       )}
-      <OnboardingGuideModal open={welcomeGuideOpen} onClose={handleCloseWelcomeGuide} />
+      <OnboardingGuideModal
+        open={welcomeGuideOpen}
+        onClose={handleCloseWelcomeGuide}
+        onOpenReportIssue={() => {
+          handleCloseWelcomeGuide();
+          setReportIssueOpen(true);
+        }}
+      />
+      <ReportIssueModal
+        open={reportIssueOpen}
+        onClose={() => setReportIssueOpen(false)}
+        activeMode={
+          appMode === 'phone_call'
+            ? 'phone'
+            : scenario === 'group'
+              ? 'group'
+              : scenario === 'party'
+                ? 'party'
+                : scenario === 'market'
+                  ? 'quick'
+                  : 'chat'
+        }
+        onSubmitted={(msg) => {
+          setReportToast(msg);
+          setTimeout(() => setReportToast(null), 3500);
+        }}
+      />
+      {reportToast && (
+        <div
+          role="status"
+          className="fixed bottom-16 left-1/2 -translate-x-1/2 z-50 rounded-full bg-emerald-500 text-slate-950 px-4 py-2 text-xs font-extrabold shadow-xl whitespace-nowrap"
+        >
+          {reportToast}
+        </div>
+      )}
       <InstallShareModal
         open={installModalOpen}
         onClose={() => setInstallModalOpen(false)}

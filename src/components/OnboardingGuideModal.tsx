@@ -46,6 +46,7 @@ interface OnboardingGuideModalProps {
   open: boolean;
   onClose: () => void;
   initialTab?: GuideTab;
+  onOpenReportIssue?: () => void;
 }
 
 const SHAREABLE_GUIDE_EN = [
@@ -87,6 +88,7 @@ export const OnboardingGuideModal: React.FC<OnboardingGuideModalProps> = ({
   open,
   onClose,
   initialTab = 'quick_start',
+  onOpenReportIssue,
 }) => {
   const { lang } = useLanguage();
   const isEs = lang === 'es';
@@ -405,13 +407,26 @@ export const OnboardingGuideModal: React.FC<OnboardingGuideModalProps> = ({
         </div>
 
         {/* 1-Tap Dismiss / Start CTA */}
-        <button
-          type="button"
-          onClick={onClose}
-          className="w-full h-11 shrink-0 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-extrabold text-sm shadow-md active:scale-[0.98] transition cursor-pointer"
-        >
-          {isEs ? 'Entendido • Comenzar a traducir' : 'Got It • Start Translating'}
-        </button>
+        <div className="shrink-0 space-y-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-full h-11 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-extrabold text-sm shadow-md active:scale-[0.98] transition cursor-pointer"
+          >
+            {isEs ? 'Entendido • Comenzar a traducir' : 'Got It • Start Translating'}
+          </button>
+          {onOpenReportIssue && (
+            <button
+              type="button"
+              onClick={onOpenReportIssue}
+              className="w-full text-center text-[11px] vb-text-muted hover:text-teal-300 transition cursor-pointer py-0.5"
+            >
+              {isEs
+                ? '¿Algo no funciona bien? Reportar un problema →'
+                : 'Something not working? Report an issue →'}
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );
