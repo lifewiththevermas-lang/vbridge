@@ -261,8 +261,7 @@ export const es: Translations = {
     rememberMe: 'Recordarme',
     forgotPassword: '¿Olvidaste tu contraseña?',
     voiceProfileOptIn: 'Configurar mi perfil de voz de 10s después en Ajustes (opcional)',
-    termsAgree:
-      'Acepto los Términos y reconozco que VBridge ofrece traducción asistida por IA para uso cotidiano y no es un intérprete médico, legal o de emergencias certificado.',
+    termsAgree: 'Acepto los Términos y el aviso de traducción con IA.',
     continueAsGuest: 'Continuar como invitado',
   },
 };

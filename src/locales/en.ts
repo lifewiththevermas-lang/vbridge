@@ -256,9 +256,8 @@ export const en = {
     preferredAccent: 'Preferred English Accent',
     rememberMe: 'Remember me',
     forgotPassword: 'Forgot Password?',
-    voiceProfileOptIn: 'Set up my 10-second Voice Profile later in Settings (optional)',
-    termsAgree:
-      'I agree to the Terms & acknowledge that VBridge provides AI-assisted translation for everyday communication and is not a certified medical, legal, or emergency interpreter.',
+    voiceProfileOptIn: 'Set up my 10s Voice Profile later in Settings (optional)',
+    termsAgree: 'I agree to the Terms & AI translation notice below.',
     continueAsGuest: 'Continue as Guest',
   },
 };

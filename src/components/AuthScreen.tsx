@@ -425,26 +425,33 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))',
       }}
     >
-      {/* Compact Brand Header */}
-      <div className="shrink-0 text-center space-y-1">
-        <div className="inline-flex items-center justify-center gap-2.5">
-          <img
-            src="/icon.svg"
-            alt="VBridge logo"
-            className="w-10 h-10 rounded-xl shadow-md shrink-0"
-          />
-          <div className="text-left">
-            <h1 className="text-xl font-extrabold tracking-tight leading-none">VBridge</h1>
-            <p className="text-[11px] vb-text-secondary leading-tight mt-0.5">
-              Real-Time Voice Bridge — EN ↔ ES-MX
-            </p>
+      {/* Vertically Centered Brand Header + Auth Card (zero awkward gap) */}
+      <main className="flex-1 min-h-0 w-full max-w-md mx-auto flex flex-col justify-center gap-4 my-auto overflow-hidden">
+        {/* Compact Brand Header with Soft Radial Teal/Gold Ambient Glow */}
+        <div className="shrink-0 text-center space-y-1.5">
+          <div className="relative inline-flex items-center justify-center gap-2.5">
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute -left-3 -top-3 w-16 h-16 rounded-full bg-gradient-to-tr from-teal-500/30 via-teal-400/10 to-amber-400/30 blur-xl"
+            />
+            <img
+              src="/icon.svg"
+              alt="VBridge logo"
+              className="relative w-10 h-10 rounded-xl shadow-md shrink-0"
+            />
+            <div className="relative text-left">
+              <h1 className="text-xl font-extrabold tracking-tight leading-none">VBridge</h1>
+              <p className="text-[11px] vb-text-secondary leading-tight mt-0.5">
+                Real-Time Voice Bridge — EN ↔ ES-MX
+              </p>
+            </div>
           </div>
+          <p className="text-[11px] font-semibold tracking-wide text-teal-300/85">
+            Tú / Usted • Exact Prices • Zero Ads
+          </p>
         </div>
-      </div>
 
-      {/* Main Centered Auth Card (zero outer scroll) */}
-      <main className="flex-1 min-h-0 w-full max-w-md mx-auto flex flex-col justify-center overflow-hidden">
-        <section className="vb-card rounded-2xl p-4 shadow-2xl space-y-3 max-h-full overflow-y-auto">
+        <section className="vb-card rounded-2xl p-4 shadow-2xl space-y-3 max-h-full overflow-y-auto transition-all duration-200">
           {!isSupabaseConfigured && (
             <div
               role="status"
@@ -465,7 +472,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 role="tab"
                 aria-selected={tab === 'signin'}
                 onClick={() => switchTab('signin')}
-                className={`h-9 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                className={`h-9 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-all duration-150 active:scale-[0.98] cursor-pointer ${
                   tab === 'signin'
                     ? 'bg-teal-500 text-slate-950 shadow-sm'
                     : 'vb-text-secondary hover:text-teal-300'
@@ -479,7 +486,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 role="tab"
                 aria-selected={tab === 'signup'}
                 onClick={() => switchTab('signup')}
-                className={`h-9 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                className={`h-9 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-all duration-150 active:scale-[0.98] cursor-pointer ${
                   tab === 'signup'
                     ? 'bg-teal-500 text-slate-950 shadow-sm'
                     : 'vb-text-secondary hover:text-teal-300'
@@ -534,9 +541,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     placeholder={t.auth.emailPlaceholder}
                     autoComplete="email"
                     aria-invalid={showSignInEmailError}
-                    className={`w-full h-11 rounded-xl vb-subtle pl-9 pr-9 text-base sm:text-sm outline-none border ${
+                    className={`w-full h-11 rounded-xl vb-subtle pl-9 pr-9 text-base sm:text-sm outline-none border transition-[border-color,box-shadow] duration-150 focus:ring-2 focus:ring-teal-500/25 ${
                       showSignInEmailError
-                        ? 'border-rose-500/70 focus:border-rose-400'
+                        ? 'border-rose-500/70 focus:border-rose-400 focus:ring-rose-500/25'
                         : signInEmailCheck.valid
                           ? 'border-emerald-500/50 focus:border-teal-500'
                           : 'border-transparent focus:border-teal-500'
@@ -584,7 +591,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     onChange={(e) => setSignInPassword(e.target.value)}
                     placeholder="Enter your password"
                     autoComplete="current-password"
-                    className="w-full h-11 rounded-xl vb-subtle pl-9 pr-11 text-base sm:text-sm outline-none focus:border-teal-500"
+                    className="w-full h-11 rounded-xl vb-subtle pl-9 pr-11 text-base sm:text-sm outline-none border border-transparent transition-[border-color,box-shadow] duration-150 focus:border-teal-500 focus:ring-2 focus:ring-teal-500/25"
                   />
                   <button
                     type="button"
@@ -623,7 +630,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <button
                 type="submit"
                 disabled={busy || lockoutSec > 0}
-                className="w-full h-11 rounded-xl bg-teal-500 hover:bg-teal-400 disabled:opacity-45 text-slate-950 font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-md transition cursor-pointer"
+                className="w-full h-11 rounded-xl bg-teal-500 hover:bg-teal-400 disabled:opacity-45 text-slate-950 font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-md transition-all duration-150 active:scale-[0.98] cursor-pointer"
               >
                 <LogIn className="w-4 h-4" />
                 {lockoutSec > 0 ? `Locked (${lockoutSec}s)` : busy ? 'Signing in...' : 'Sign In'}
@@ -633,11 +640,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
           {/* ---- CREATE ACCOUNT FORM ---- */}
           {tab === 'signup' && (
-            <form onSubmit={(e) => void handleSignUp(e)} className="space-y-3.5">
+            <form onSubmit={(e) => void handleSignUp(e)} className="space-y-2.5">
               <div>
                 <label
                   htmlFor="signup-name"
-                  className="block text-xs font-bold uppercase tracking-wider vb-text-muted mb-1"
+                  className="block text-[11px] font-bold uppercase tracking-wider vb-text-muted mb-1"
                 >
                   {t.auth.fullName}
                 </label>
@@ -648,14 +655,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   placeholder={t.auth.fullNamePlaceholder}
-                  className="w-full min-h-[46px] rounded-xl vb-subtle px-3.5 text-base sm:text-sm outline-none focus:border-teal-500"
+                  autoComplete="name"
+                  className="w-full h-11 rounded-xl vb-subtle px-3.5 text-base sm:text-sm outline-none border border-transparent transition-[border-color,box-shadow] duration-150 focus:border-teal-500 focus:ring-2 focus:ring-teal-500/25"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="signup-email"
-                  className="block text-xs font-bold uppercase tracking-wider vb-text-muted mb-1"
+                  className="block text-[11px] font-bold uppercase tracking-wider vb-text-muted mb-1"
                 >
                   {t.auth.email}
                 </label>
@@ -673,9 +681,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     placeholder={t.auth.emailPlaceholder}
                     autoComplete="email"
                     aria-invalid={showSignUpEmailError}
-                    className={`w-full min-h-[46px] rounded-xl vb-subtle pl-3.5 pr-10 text-base sm:text-sm outline-none border ${
+                    className={`w-full h-11 rounded-xl vb-subtle pl-3.5 pr-10 text-base sm:text-sm outline-none border transition-[border-color,box-shadow] duration-150 focus:ring-2 focus:ring-teal-500/25 ${
                       showSignUpEmailError
-                        ? 'border-rose-500/70 focus:border-rose-400'
+                        ? 'border-rose-500/70 focus:border-rose-400 focus:ring-rose-500/25'
                         : signUpEmailCheck.valid
                           ? 'border-emerald-500/50 focus:border-teal-500'
                           : 'border-transparent focus:border-teal-500'
@@ -697,7 +705,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <button
                     type="button"
                     onClick={() => setSignUpEmail(signUpEmailCheck.suggestedEmail!)}
-                    className="mt-1.5 text-xs font-semibold text-amber-300 hover:underline cursor-pointer inline-flex items-center gap-1"
+                    className="mt-1 text-xs font-semibold text-amber-300 hover:underline cursor-pointer inline-flex items-center gap-1"
                   >
                     {t.auth.didYouMean}{' '}
                     <strong className="underline">{signUpEmailCheck.suggestedDomain}</strong>?
@@ -705,74 +713,76 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 )}
               </div>
 
-              <div>
-                <label
-                  htmlFor="signup-password"
-                  className="block text-xs font-bold uppercase tracking-wider vb-text-muted mb-1"
-                >
-                  Password (min 8 characters)
-                </label>
-                <div className="relative">
-                  <input
-                    id="signup-password"
-                    type={showSignUpPass ? 'text' : 'password'}
-                    required
-                    minLength={8}
-                    value={signUpPassword}
-                    onChange={(e) => setSignUpPassword(e.target.value)}
-                    placeholder="Create a strong password"
-                    autoComplete="new-password"
-                    className="w-full min-h-[46px] rounded-xl vb-subtle pl-3.5 pr-11 text-sm outline-none focus:border-teal-500"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowSignUpPass((s) => !s)}
-                    aria-label={showSignUpPass ? 'Hide password' : 'Show password'}
-                    className="absolute right-1 top-1/2 -translate-y-1/2 min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg vb-text-muted cursor-pointer"
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label
+                    htmlFor="signup-password"
+                    className="block text-[11px] font-bold uppercase tracking-wider vb-text-muted mb-1"
                   >
-                    {showSignUpPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
+                    Password (min 8)
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="signup-password"
+                      type={showSignUpPass ? 'text' : 'password'}
+                      required
+                      minLength={8}
+                      value={signUpPassword}
+                      onChange={(e) => setSignUpPassword(e.target.value)}
+                      placeholder="Strong password"
+                      autoComplete="new-password"
+                      className="w-full h-11 rounded-xl vb-subtle pl-3.5 pr-10 text-base sm:text-sm outline-none border border-transparent transition-[border-color,box-shadow] duration-150 focus:border-teal-500 focus:ring-2 focus:ring-teal-500/25"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowSignUpPass((s) => !s)}
+                      aria-label={showSignUpPass ? 'Hide password' : 'Show password'}
+                      className="absolute right-1 top-1/2 -translate-y-1/2 h-9 w-9 inline-flex items-center justify-center rounded-lg vb-text-muted cursor-pointer"
+                    >
+                      {showSignUpPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
 
-                {signUpPassword.length > 0 && (
-                  <div className="mt-1.5 space-y-1">
-                    <div className="grid grid-cols-4 gap-1">
-                      {[1, 2, 3, 4].map((idx) => (
-                        <span
-                          key={idx}
-                          className={`h-1.5 rounded-full transition ${
-                            idx <= strength.score
-                              ? strengthColors[strength.score]
-                              : 'bg-slate-700'
-                          }`}
-                        />
-                      ))}
-                    </div>
-                    <div className="text-[11px] vb-text-muted">
-                      Strength: <strong className="vb-text-secondary">{strength.label}</strong>
-                    </div>
-                  </div>
-                )}
+                <div>
+                  <label
+                    htmlFor="signup-confirm"
+                    className="block text-[11px] font-bold uppercase tracking-wider vb-text-muted mb-1"
+                  >
+                    Confirm Password
+                  </label>
+                  <input
+                    id="signup-confirm"
+                    type="password"
+                    required
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Re-enter password"
+                    autoComplete="new-password"
+                    className="w-full h-11 rounded-xl vb-subtle px-3.5 text-base sm:text-sm outline-none border border-transparent transition-[border-color,box-shadow] duration-150 focus:border-teal-500 focus:ring-2 focus:ring-teal-500/25"
+                  />
+                </div>
               </div>
 
-              <div>
-                <label
-                  htmlFor="signup-confirm"
-                  className="block text-xs font-bold uppercase tracking-wider vb-text-muted mb-1"
-                >
-                  Confirm Password
-                </label>
-                <input
-                  id="signup-confirm"
-                  type="password"
-                  required
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Re-enter password"
-                  autoComplete="new-password"
-                  className="w-full min-h-[46px] rounded-xl vb-subtle px-3.5 text-sm outline-none focus:border-teal-500"
-                />
-              </div>
+              {signUpPassword.length > 0 && (
+                <div className="space-y-1">
+                  <div className="grid grid-cols-4 gap-1">
+                    {[1, 2, 3, 4].map((idx) => (
+                      <span
+                        key={idx}
+                        className={`h-1.5 rounded-full transition ${
+                          idx <= strength.score
+                            ? strengthColors[strength.score]
+                            : 'bg-slate-700'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                  <div className="text-[11px] vb-text-muted">
+                    Strength: <strong className="vb-text-secondary">{strength.label}</strong>
+                  </div>
+                </div>
+              )}
 
               <CustomDropdown<EnglishAccent>
                 label="Preferred English Accent"
@@ -782,8 +792,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 compact
               />
 
-              <div className="space-y-2 pt-0.5">
-                <label className="flex items-start gap-2.5 text-left text-xs leading-snug px-3.5 py-2 rounded-xl border border-transparent vb-text-secondary cursor-pointer select-none">
+              <div className="space-y-1.5 pt-0.5">
+                <label className="flex items-start gap-2.5 text-left text-xs leading-snug px-3 py-1.5 rounded-xl border border-transparent vb-text-secondary cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={voiceProfileOptIn}
@@ -793,7 +803,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <span className="leading-snug">{t.auth.voiceProfileOptIn}</span>
                 </label>
 
-                <label className="flex items-start gap-2.5 text-left text-xs leading-snug px-3.5 py-3 rounded-xl vb-subtle border border-slate-700/70 vb-text-secondary cursor-pointer select-none">
+                <label className="flex items-start gap-2.5 text-left text-xs leading-snug px-3 py-2 rounded-xl vb-subtle border border-slate-700/70 vb-text-secondary cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={acceptedDisclaimer}
@@ -807,7 +817,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <button
                 type="submit"
                 disabled={busy || !signUpEmailCheck.valid || !acceptedDisclaimer}
-                className="w-full min-h-[50px] rounded-2xl bg-teal-500 hover:bg-teal-400 disabled:opacity-45 text-slate-950 font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-lg transition cursor-pointer"
+                className="w-full h-11 rounded-xl bg-teal-500 hover:bg-teal-400 disabled:opacity-45 text-slate-950 font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-md transition-all duration-150 active:scale-[0.98] cursor-pointer"
               >
                 <UserPlus className="w-4 h-4" />
                 {busy ? t.auth.creatingAccount : t.auth.createAccount}
@@ -1016,7 +1026,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <button
                 type="button"
                 onClick={handleGuest}
-                className="w-full h-10 rounded-xl vb-subtle hover:border-teal-400 font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition cursor-pointer"
+                className="w-full h-10 rounded-xl vb-subtle hover:border-teal-400 font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition-all duration-150 active:scale-[0.98] cursor-pointer"
               >
                 <UserCheck className="w-4 h-4 text-teal-400" />
                 {t.auth.continueAsGuest}
