@@ -12,7 +12,6 @@ import {
   KeyRound,
   Loader2,
   Mic,
-  MicOff,
   Moon,
   Music,
   QrCode,
@@ -51,6 +50,7 @@ import {
 } from './data/accents';
 import { MEXICO_CATEGORIES, MEXICO_PHRASEBOOK } from './data/phrasebooks';
 import { AudioPipelineService } from './services/audioPipelineService';
+import { LiveMicRecorder } from './services/liveMicRecorder';
 import { ChunkerFlushPayload, ChunkerService } from './services/chunkerService';
 import { storageService } from './services/storageService';
 import {
@@ -303,6 +303,9 @@ export function App(): React.ReactElement {
     GroupAudioRecorder.isSupported() ? 'auto' : 'manual_fallback'
   );
   const [diarizingChunk, setDiarizingChunk] = useState(false);
+  const [groupStage, setGroupStage] = useState<'ready' | 'listening' | 'uploading' | 'translating'>(
+    'ready'
+  );
   const [diarizeRetryHint, setDiarizeRetryHint] = useState<string | null>(null);
   const [enrollingPhase, setEnrollingPhase] = useState<'idle' | 'recording' | 'analyzing'>('idle');
   const [enrollingCountdown, setEnrollingCountdown] = useState<number | null>(null);
@@ -355,6 +358,16 @@ export function App(): React.ReactElement {
 
   // Live Interpreter State
   const [status, setStatus] = useState<PipelineStatus>('idle');
+  const [oneToOneDirection, setOneToOneDirection] = useState<'auto' | 'en_to_es' | 'es_to_en'>(
+    'auto'
+  );
+  const [pipelineStage, setPipelineStage] = useState<
+    'ready' | 'listening' | 'uploading' | 'translating'
+  >('ready');
+  const [streamingText, setStreamingText] = useState('');
+  const [liveMicLevel, setLiveMicLevel] = useState(0);
+  const liveMicRecorderRef = useRef<LiveMicRecorder | null>(null);
+  const liveAudioBackendAvailableRef = useRef(true);
   const [activeSpeaker, setActiveSpeaker] = useState<SpeakerSide | null>(null);
   const [bufferSpeaker, setBufferSpeaker] = useState<SpeakerSide | null>(null);
   const [committedBuffer, setCommittedBuffer] = useState('');
@@ -638,6 +651,8 @@ export function App(): React.ReactElement {
         cur.appMode === 'face_to_face' && cur.scenario === 'market' ? 'direct' : cur.tone;
 
       setIsTranslating(true);
+      setStreamingText('');
+      setPipelineStage('translating');
       setStatus('translating');
 
       try {
@@ -662,6 +677,11 @@ export function App(): React.ReactElement {
           {
             apiKey: cur.isMasterAdmin ? cur.settings.geminiApiKey : '',
             model: cur.settings.geminiModel,
+            onPartialText:
+              cur.appMode === 'face_to_face' &&
+              (cur.scenario === 'one_to_one' || cur.scenario === 'market')
+                ? (partial) => setStreamingText(partial)
+                : undefined,
           }
         );
 
@@ -820,6 +840,8 @@ export function App(): React.ReactElement {
         setStatus(audioPipelineRef.current?.isRunning() ? 'listening' : 'idle');
       } finally {
         setIsTranslating(false);
+        setStreamingText('');
+        setPipelineStage(audioPipelineRef.current?.isRunning() ? 'listening' : 'ready');
       }
     },
     [persistHistory, speakText]
@@ -990,6 +1012,7 @@ export function App(): React.ReactElement {
     return () => {
       unsubscribeTts();
       pipeline.destroy();
+      liveMicRecorderRef.current?.cancel();
       groupRecorderRef.current?.stop();
       partyRecorderRef.current?.stop();
       partySessionAbortRef.current?.abort();
@@ -1039,6 +1062,7 @@ export function App(): React.ReactElement {
       callerPauseTimerRef.current = null;
     }
     audioPipelineRef.current?.stop();
+    liveMicRecorderRef.current?.cancel();
     groupRecorderRef.current?.stop();
     partyRecorderRef.current?.stop();
     partySessionAbortRef.current?.abort();
@@ -1051,6 +1075,10 @@ export function App(): React.ReactElement {
     partyInFlightCountRef.current = 0;
     ttsService.stop();
     clearSpeechBuffer();
+    setLiveMicLevel(0);
+    setStreamingText('');
+    setPipelineStage('ready');
+    setGroupStage('ready');
     setDiarizingChunk(false);
     setPartyListening(false);
     setPartyProcessing(false);
@@ -1433,7 +1461,11 @@ export function App(): React.ReactElement {
               return;
             }
             setDiarizingChunk(true);
+            setGroupStage('uploading');
             try {
+              const stageTimer = setTimeout(() => {
+                setGroupStage((prev) => (prev === 'uploading' ? 'translating' : prev));
+              }, 280);
               const res = await diarizeGroupSegment({
                 audioBase64,
                 mimeType,
@@ -1442,7 +1474,9 @@ export function App(): React.ReactElement {
                 enrolledSpeakers: enrolledSpeakersRef.current,
                 accent: cur.resolvedEnglishLocale,
                 tone: cur.tone,
+                timeoutMs: 12_000,
               });
+              clearTimeout(stageTimer);
 
               if (res.status === 'unavailable') {
                 // /api/group-diarize unavailable (local Vite dev / unconfigured) — gracefully fall back to Web Speech STT
@@ -1533,6 +1567,7 @@ export function App(): React.ReactElement {
               }
             } finally {
               setDiarizingChunk(false);
+              setGroupStage(groupRecorderRef.current?.isRunning() ? 'listening' : 'ready');
             }
           });
         },
@@ -1548,7 +1583,9 @@ export function App(): React.ReactElement {
     const ok = await recorder.start();
     if (ok) {
       setStatus('listening');
+      setGroupStage('listening');
     } else {
+      setGroupStage('ready');
       setDiarizationMode('manual_fallback');
       const sttOk = audioPipelineRef.current?.start(fallbackLocale);
       if (!sttOk) setActiveSpeaker(null);
@@ -1865,10 +1902,199 @@ export function App(): React.ReactElement {
 
   const handleCancelBuffer = () => {
     audioPipelineRef.current?.stop();
+    liveMicRecorderRef.current?.cancel();
     ttsService.stop();
+    setLiveMicLevel(0);
+    setPipelineStage('ready');
     setActiveSpeaker(null);
     clearSpeechBuffer();
     setStatus('idle');
+  };
+
+  const handleFinalizeOneToOneAudio = async () => {
+    const recorder = liveMicRecorderRef.current;
+    if (!recorder || !recorder.isRunning()) return;
+
+    const cur = stateRef.current;
+    const effectiveTone: MexicoTone =
+      cur.appMode === 'face_to_face' && cur.scenario === 'market' ? 'direct' : cur.tone;
+    const dir = oneToOneDirection;
+
+    const rec = await recorder.stop();
+    setLiveMicLevel(0);
+    setActiveSpeaker(null);
+
+    if (!rec || rec.blob.size < 350 || rec.durationMs < 250) {
+      setPipelineStage('ready');
+      setStatus('idle');
+      setNotice({
+        kind: 'api_error',
+        title: 'No speech detected',
+        message: 'Could not hear speech — tap Speak and talk clearly near the microphone.',
+      });
+      return;
+    }
+
+    setIsTranslating(true);
+    setPipelineStage('uploading');
+    setStatus('translating');
+
+    const stageTimer = setTimeout(() => {
+      setPipelineStage((prev) => (prev === 'uploading' ? 'translating' : prev));
+    }, 300);
+
+    try {
+      const data = await translationService.translateLiveAudioBlob(rec.blob, {
+        direction: dir,
+        englishLocale: cur.resolvedEnglishLocale,
+        tone: effectiveTone,
+        timeoutMs: 12_000,
+      });
+      clearTimeout(stageTimer);
+
+      const effectiveGender = resolveEffectiveGender(
+        cur.settings.voiceGenderPreference,
+        data.detectedVoiceGender
+      );
+      const voiceSelection = ttsService.selectVoice(
+        data.resolvedTargetLocale,
+        cur.settings.preferredVoices[data.resolvedTargetLocale],
+        effectiveGender
+      );
+
+      const turn: TranscriptTurn = {
+        id: `turn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: Date.now(),
+        corridor: 'mexico',
+        speaker: data.speaker,
+        sourceLocale: data.detectedSourceLocale,
+        targetLocale: data.resolvedTargetLocale,
+        sourceText: data.transcript,
+        translatedText: data.translatedText,
+        adapter: 'gemini',
+        latencyMs: data.latencyMs,
+        tone: effectiveTone,
+        detectedVoiceGender: data.detectedVoiceGender,
+        spokenVoiceGender: voiceSelection.matchedGender,
+        spokenVoiceName: voiceSelection.voice?.name,
+        spokenRate: cur.settings.ttsRate,
+      };
+
+      chunkerRef.current?.recordContextTurn({
+        speaker: turn.speaker,
+        source: turn.sourceText,
+        translated: turn.translatedText,
+      });
+
+      setLastLatencyMs(data.latencyMs);
+      setLastAdapter('gemini');
+      setNotice(null);
+      setTurns((prev) => {
+        const next = [turn, ...prev].slice(0, 50);
+        persistHistory(next);
+        return next;
+      });
+      if (cur.currentUser) {
+        authService.recordTranslationActivity(cur.currentUser.id);
+      }
+
+      setPipelineStage('ready');
+      if (cur.settings.autoSpeak) {
+        speakText(
+          turn.translatedText,
+          turn.targetLocale,
+          false,
+          data.detectedVoiceGender,
+          cur.settings.ttsRate
+        );
+      } else {
+        setStatus('idle');
+      }
+    } catch (err) {
+      clearTimeout(stageTimer);
+      const msg = err instanceof Error ? err.message : 'Voice translation failed.';
+      // Local Vite dev without Vercel /api/translate-audio — fall back cleanly to Web Speech STT
+      if (
+        msg.toLowerCase().includes('requires the live') ||
+        msg.toLowerCase().includes('unavailable') ||
+        msg.includes('404')
+      ) {
+        liveAudioBackendAvailableRef.current = false;
+        setPipelineStage('ready');
+        setStatus('idle');
+        const fallbackSide: SpeakerSide = dir === 'es_to_en' ? 'local' : 'en';
+        handleSpeakButton(fallbackSide);
+        return;
+      }
+      setNotice({
+        kind: 'api_error',
+        title: 'Voice translation error',
+        message: msg,
+      });
+      setPipelineStage('ready');
+      setStatus('idle');
+    } finally {
+      clearTimeout(stageTimer);
+      setIsTranslating(false);
+    }
+  };
+
+  const handleToggleOneToOneAutoMic = async () => {
+    // If live MediaRecorder is active, stop & send for 1-round-trip auto-detect + translate
+    if (liveMicRecorderRef.current?.isRunning()) {
+      await handleFinalizeOneToOneAudio();
+      return;
+    }
+
+    // If Web Speech fallback is active, finish & translate buffer
+    if (audioPipelineRef.current?.isRunning()) {
+      await handleTranslateBufferNow();
+      return;
+    }
+
+    if (isTranslating) return;
+
+    setNotice(null);
+    if (!ttsService.isUnlocked()) {
+      ttsService.unlockAudio(false);
+    }
+    setAudioUnlocked(true);
+    ttsService.stop();
+    audioPipelineRef.current?.stop();
+    chunkerRef.current?.reset(false);
+
+    // Prefer MediaRecorder + RMS meter -> /api/translate-audio for true cross-mobile Auto-Detect
+    if (online && liveAudioBackendAvailableRef.current && LiveMicRecorder.isSupported()) {
+      const recorder = new LiveMicRecorder({
+        onLevel: (lvl) => setLiveMicLevel(lvl),
+        onAutoSilence: () => {
+          void handleFinalizeOneToOneAudio();
+        },
+        onError: (msg) => {
+          setLiveMicLevel(0);
+          setPipelineStage('ready');
+          setStatus('idle');
+          setNotice({
+            kind: 'api_error',
+            title: 'Microphone error',
+            message: msg,
+          });
+        },
+      });
+      liveMicRecorderRef.current = recorder;
+      const started = await recorder.start({
+        autoSendOnSilenceMs: settings.autoTranslateOnPause ? 2000 : null,
+      });
+      if (started) {
+        setPipelineStage('listening');
+        setStatus('listening');
+        return;
+      }
+    }
+
+    // Graceful Web Speech fallback (offline or local Vite preview without serverless API)
+    const fallbackSide: SpeakerSide = oneToOneDirection === 'es_to_en' ? 'local' : 'en';
+    handleSpeakButton(fallbackSide);
   };
 
   const handleStopAudio = () => {
@@ -1984,6 +2210,7 @@ export function App(): React.ReactElement {
   useEffect(() => {
     const handlePageHide = () => {
       audioPipelineRef.current?.stop();
+      liveMicRecorderRef.current?.cancel();
       groupRecorderRef.current?.stop();
       partyRecorderRef.current?.stop();
       partySessionAbortRef.current?.abort();
@@ -2493,7 +2720,9 @@ export function App(): React.ReactElement {
             enrolledSpeakers={enrolledSpeakers}
             activeTalkingSpeakerId={activeTalkingSpeakerId}
             diarizingChunk={diarizingChunk}
+            groupStage={groupStage}
             diarizeRetryHint={diarizeRetryHint}
+            onDismissDiarizeHint={() => setDiarizeRetryHint(null)}
             enrollingPhase={enrollingPhase}
             enrollingCountdown={enrollingCountdown}
             enrollError={enrollError}
@@ -2709,17 +2938,19 @@ export function App(): React.ReactElement {
                   {status === 'echo_guard' && <ShieldCheck className="w-2.5 h-2.5" />}
                   {status === 'idle' && <Activity className="w-2.5 h-2.5" />}
                   <span className="truncate">
-                    {status === 'listening'
-                      ? t.oneToOne.listening
-                      : status === 'translating'
+                    {pipelineStage === 'uploading'
+                      ? t.oneToOne.uploading
+                      : pipelineStage === 'translating' || status === 'translating'
                         ? t.oneToOne.translating
-                        : status === 'speaking'
-                          ? t.oneToOne.speaking
-                          : status === 'echo_guard'
-                            ? t.oneToOne.echoGuard
-                            : latestTurn
-                              ? `${latestTurn.sourceLocale} → ${latestTurn.targetLocale}`
-                              : `${resolvedEnglishLocale} ↔ es-MX`}
+                        : pipelineStage === 'listening' || status === 'listening'
+                          ? t.oneToOne.listening
+                          : status === 'speaking'
+                            ? t.oneToOne.speaking
+                            : status === 'echo_guard'
+                              ? t.oneToOne.echoGuard
+                              : latestTurn
+                                ? `${latestTurn.sourceLocale} → ${latestTurn.targetLocale}`
+                                : `${resolvedEnglishLocale} ↔ es-MX`}
                   </span>
                 </span>
 
@@ -2777,9 +3008,20 @@ export function App(): React.ReactElement {
               )}
             </div>
 
-            {/* Centered Translated Text + Compact Original */}
+            {/* Centered Translated Text + Compact Original (streams live tokens < 1s) */}
             <div className="flex-1 min-h-0 flex flex-col items-center justify-center text-center px-1 overflow-y-auto">
-              {settings.autoTranslateOnPause && interimText ? (
+              {streamingText ? (
+                <p
+                  data-testid="streaming-output"
+                  className="text-2xl sm:text-3xl font-bold leading-tight break-words"
+                >
+                  {streamingText}
+                  <span
+                    aria-hidden="true"
+                    className="inline-block w-1.5 h-5 ml-1 bg-teal-400 animate-pulse align-middle rounded-sm"
+                  />
+                </p>
+              ) : settings.autoTranslateOnPause && interimText ? (
                 <p className="text-xl font-bold leading-snug break-words opacity-90">
                   {interimText}
                 </p>
@@ -3038,55 +3280,155 @@ export function App(): React.ReactElement {
       )}
 
       {appMode === 'face_to_face' && scenario !== 'group' && scenario !== 'party' && (
-        <div className="h-12 shrink-0 w-full max-w-full min-w-0 grid grid-cols-2 gap-2">
-          <div className="relative h-12 min-w-0">
-            {isListeningEn && (
-              <span
-                aria-hidden="true"
-                className="vb-mic-pulse respect-motion pointer-events-none absolute inset-0 rounded-xl border-2 border-teal-400"
-              />
-            )}
+        <div className="shrink-0 w-full max-w-full min-w-0 flex flex-col gap-1.5">
+          {/* Compact Auto | EN | ES override pill + Auto-Send (2s pause) toggle */}
+          <div className="h-7 w-full max-w-full min-w-0 flex items-center justify-between gap-1.5">
+            <div
+              role="group"
+              aria-label="Speech direction"
+              className="inline-flex items-center p-0.5 rounded-lg vb-subtle shrink-0 h-7"
+            >
+              {(
+                [
+                  { id: 'auto', label: 'Auto' },
+                  { id: 'en_to_es', label: 'EN' },
+                  { id: 'es_to_en', label: 'ES' },
+                ] as const
+              ).map((opt) => {
+                const active = oneToOneDirection === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setOneToOneDirection(opt.id)}
+                    className={`h-6 px-2.5 rounded-md text-[10.5px] font-extrabold cursor-pointer ${
+                      active
+                        ? opt.id === 'es_to_en'
+                          ? 'bg-amber-500 text-slate-950 shadow-sm'
+                          : 'bg-teal-500 text-slate-950 shadow-sm'
+                        : 'vb-text-secondary hover:text-teal-300'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
             <button
               type="button"
-              onClick={() => handleSpeakButton('en')}
-              className={`relative w-full h-12 rounded-xl px-2.5 sm:px-3 flex items-center justify-center gap-1.5 sm:gap-2 text-xs sm:text-sm font-extrabold shadow-md cursor-pointer ${
-                isListeningEn
-                  ? 'bg-rose-600 hover:bg-rose-500 text-white'
-                  : 'bg-teal-500 hover:bg-teal-400 text-slate-950'
+              role="switch"
+              aria-checked={settings.autoTranslateOnPause}
+              onClick={() => {
+                const next = !settings.autoTranslateOnPause;
+                updateSettings({ autoTranslateOnPause: next });
+                liveMicRecorderRef.current?.setAutoSendOnSilenceMs(next ? 2000 : null);
+              }}
+              className={`h-7 px-2.5 rounded-lg text-[10.5px] font-bold border inline-flex items-center gap-1.5 shrink-0 cursor-pointer ${
+                settings.autoTranslateOnPause
+                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50'
+                  : 'vb-subtle vb-text-secondary border-transparent hover:border-slate-500'
               }`}
             >
-              {isListeningEn ? (
-                <MicOff className="w-4 h-4 shrink-0" />
-              ) : (
-                <Mic className="w-4 h-4 shrink-0" />
-              )}
-              <span className="truncate">{isListeningEn ? 'Stop EN' : 'Speak English'}</span>
+              <span
+                aria-hidden="true"
+                className={`w-1.5 h-1.5 rounded-full ${
+                  settings.autoTranslateOnPause ? 'bg-emerald-400' : 'bg-slate-500'
+                }`}
+              />
+              <span className="whitespace-nowrap">
+                {t.oneToOne.autoSend2s}: {settings.autoTranslateOnPause ? t.oneToOne.on : t.oneToOne.off}
+              </span>
             </button>
           </div>
 
-          <div className="relative h-12 min-w-0">
-            {isListeningEs && (
-              <span
-                aria-hidden="true"
-                className="vb-mic-pulse respect-motion pointer-events-none absolute inset-0 rounded-xl border-2 border-amber-400"
-              />
-            )}
-            <button
-              type="button"
-              onClick={() => handleSpeakButton('local')}
-              className={`relative w-full h-12 rounded-xl px-2.5 sm:px-3 flex items-center justify-center gap-1.5 sm:gap-2 text-xs sm:text-sm font-extrabold shadow-md cursor-pointer ${
-                isListeningEs
-                  ? 'bg-rose-600 hover:bg-rose-500 text-white'
-                  : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
-              }`}
-            >
-              {isListeningEs ? (
-                <MicOff className="w-4 h-4 shrink-0" />
-              ) : (
-                <Mic className="w-4 h-4 shrink-0" />
+          {/* Single Primary Auto-Detect Mic Button + Live RMS Volume Waveform */}
+          <div className="h-12 w-full max-w-full min-w-0 flex items-center gap-1.5">
+            <div className="relative flex-1 h-12 min-w-0">
+              {(pipelineStage === 'listening' || isListeningAny) && (
+                <span
+                  aria-hidden="true"
+                  className="vb-mic-pulse respect-motion pointer-events-none absolute inset-0 rounded-xl border-2 border-rose-400"
+                />
               )}
-              <span className="truncate">{isListeningEs ? 'Detener ES' : 'Hablar Español'}</span>
-            </button>
+              <button
+                type="button"
+                disabled={pipelineStage === 'uploading' || pipelineStage === 'translating'}
+                onClick={() => void handleToggleOneToOneAutoMic()}
+                aria-pressed={pipelineStage === 'listening' || isListeningAny}
+                className={`relative w-full h-12 rounded-xl px-3 flex items-center justify-center gap-2 text-xs sm:text-sm font-extrabold shadow-md cursor-pointer disabled:opacity-75 ${
+                  pipelineStage === 'listening' || isListeningAny
+                    ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                    : pipelineStage === 'uploading' || pipelineStage === 'translating'
+                      ? 'bg-indigo-600 text-white'
+                      : oneToOneDirection === 'es_to_en'
+                        ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                        : 'bg-teal-500 hover:bg-teal-400 text-slate-950'
+                }`}
+              >
+                {pipelineStage === 'uploading' || pipelineStage === 'translating' ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                    <span className="truncate">
+                      {pipelineStage === 'uploading'
+                        ? t.oneToOne.uploadingAudio
+                        : t.oneToOne.translatingDots}
+                    </span>
+                  </>
+                ) : pipelineStage === 'listening' || isListeningAny ? (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="w-2.5 h-2.5 rounded-full bg-white animate-pulse shrink-0"
+                    />
+                    <span className="truncate">{t.oneToOne.listeningTapTranslate}</span>
+                    {/* Live RMS Volume Bar / Waveform */}
+                    <span
+                      aria-label="Live microphone level"
+                      className="inline-flex items-end gap-0.5 h-4 shrink-0"
+                    >
+                      {[0.45, 0.85, 1, 0.75, 0.5].map((weight, idx) => {
+                        const pct = Math.max(
+                          22,
+                          Math.min(100, Math.round((liveMicLevel * weight * 100) + 18))
+                        );
+                        return (
+                          <span
+                            key={idx}
+                            style={{ height: `${pct}%` }}
+                            className="w-1 rounded-full bg-white/95 transition-all duration-75"
+                          />
+                        );
+                      })}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Mic className="w-4 h-4 shrink-0" />
+                    <span className="truncate">
+                      {oneToOneDirection === 'en_to_es'
+                        ? t.oneToOne.speakEnglish
+                        : oneToOneDirection === 'es_to_en'
+                          ? t.oneToOne.speakSpanish
+                          : t.oneToOne.speakAuto}
+                    </span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {(pipelineStage === 'listening' || isListeningAny) && (
+              <button
+                type="button"
+                onClick={handleCancelBuffer}
+                aria-label={t.oneToOne.cancel}
+                title={t.oneToOne.cancel}
+                className="h-12 w-12 shrink-0 rounded-xl vb-card hover:bg-rose-500/20 hover:text-rose-300 inline-flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
       )}

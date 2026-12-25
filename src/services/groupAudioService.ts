@@ -178,7 +178,7 @@ export async function diarizeGroupSegment(params: {
   });
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), params.timeoutMs ?? 15_000);
+  const timeout = setTimeout(() => controller.abort(), params.timeoutMs ?? 12_000);
 
   try {
     const response = await fetch('/api/group-diarize', {

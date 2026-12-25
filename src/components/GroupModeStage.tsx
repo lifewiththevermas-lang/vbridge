@@ -29,7 +29,9 @@ interface GroupModeStageProps {
   enrolledSpeakers: EnrolledSpeaker[];
   activeTalkingSpeakerId: string | null;
   diarizingChunk: boolean;
+  groupStage?: 'ready' | 'listening' | 'uploading' | 'translating';
   diarizeRetryHint?: string | null;
+  onDismissDiarizeHint?: () => void;
   enrollingPhase: 'idle' | 'recording' | 'analyzing';
   enrollingCountdown: number | null;
   enrollError: string | null;
@@ -154,7 +156,9 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
   enrolledSpeakers,
   activeTalkingSpeakerId,
   diarizingChunk,
+  groupStage = 'ready',
   diarizeRetryHint,
+  onDismissDiarizeHint,
   enrollingPhase,
   enrollingCountdown,
   enrollError,
@@ -326,11 +330,11 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
           <span className="truncate font-semibold">
             {feedPaused
               ? t.group.paused
-              : diarizeRetryHint
-                ? diarizeRetryHint
-                : diarizingChunk
-                  ? t.group.transcribing
-                  : isListening
+              : groupStage === 'uploading'
+                ? t.oneToOne.uploading
+                : groupStage === 'translating' || diarizingChunk
+                  ? t.oneToOne.translating
+                  : groupStage === 'listening' || isListening
                     ? t.group.listeningAuto
                     : t.group.readyHint}
           </span>
@@ -395,6 +399,29 @@ export const GroupModeStage: React.FC<GroupModeStageProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Actionable Retry/Error Banner when a chunk hits 429, 500, timeout, or empty audio */}
+      {diarizeRetryHint && (
+        <div
+          role="alert"
+          className="shrink-0 rounded-lg bg-amber-500/15 border border-amber-400/45 px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]"
+        >
+          <span className="inline-flex items-center gap-1.5 font-semibold text-amber-200 min-w-0 truncate">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+            <span className="truncate">{diarizeRetryHint}</span>
+          </span>
+          {onDismissDiarizeHint && (
+            <button
+              type="button"
+              onClick={onDismissDiarizeHint}
+              aria-label="Dismiss group notice"
+              className="shrink-0 h-5 w-5 rounded hover:bg-black/20 inline-flex items-center justify-center text-amber-200 cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Inline Undo Toast after Clear Feed */}
       {canUndoClear && (

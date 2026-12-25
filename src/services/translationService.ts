@@ -371,6 +371,7 @@ export class GeminiTranslationAdapter implements TranslationAdapter {
       model: this.model,
       input: userPrompt,
       system_instruction: systemInstruction,
+      generation_config: { thinking_level: 'minimal', temperature: 0.2 },
       store: false,
       response_format: {
         type: 'text',
@@ -578,7 +579,8 @@ interface ServerTranslateResponse {
 class ServerTranslateAdapter {
   async tryTranslate(
     request: TranslationRequest,
-    model: GeminiModelId
+    model: GeminiModelId,
+    onPartialText?: (partial: string) => void
   ): Promise<TranslationResult | null> {
     const started = performance.now();
     const inferred = inferDirection(request);
@@ -586,13 +588,18 @@ class ServerTranslateAdapter {
     const direction = request.autoDetectDirection
       ? 'auto'
       : inferred.sourceLocale === 'es-MX'
-        ? 'es-to-en'
-        : 'en-to-es';
+        ? 'es_to_en'
+        : 'en_to_es';
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12_000);
 
     try {
+      const wantStream = Boolean(onPartialText);
       const response = await fetch('/api/translate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           text: request.text,
           direction,
@@ -601,6 +608,7 @@ class ServerTranslateAdapter {
           sourceLang: inferred.sourceLocale,
           targetLang: inferred.targetLocale,
           model,
+          stream: wantStream,
           rollingContext: request.rollingContext.slice(-3),
           glossaryTerms: getRelevantGlossary(request).map((g) => ({
             term: g.term,
@@ -610,6 +618,80 @@ class ServerTranslateAdapter {
       });
 
       const contentType = response.headers.get('content-type') ?? '';
+
+      // SSE Streaming Path: emit partial translated tokens live into the Output Card (< 1s first words)
+      if (response.ok && contentType.includes('text/event-stream') && response.body) {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let accumulated = '';
+        let donePayload: ServerTranslateResponse | null = null;
+        let streamError: string | null = null;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split('\n\n');
+          buffer = frames.pop() ?? '';
+
+          for (const frame of frames) {
+            const lines = frame.split('\n');
+            let eventName = 'message';
+            let dataStr = '';
+            for (const line of lines) {
+              if (line.startsWith('event:')) eventName = line.slice(6).trim();
+              else if (line.startsWith('data:')) dataStr += line.slice(5).trim();
+            }
+            if (!dataStr) continue;
+            try {
+              const parsed = JSON.parse(dataStr) as ServerTranslateResponse & { delta?: string };
+              if (eventName === 'delta' && typeof parsed.delta === 'string') {
+                accumulated += parsed.delta;
+                onPartialText?.(accumulated);
+              } else if (eventName === 'done') {
+                donePayload = parsed;
+              } else if (eventName === 'error') {
+                streamError = parsed.error || 'Translation unavailable, please try again.';
+              }
+            } catch {
+              // ignore malformed SSE chunk
+            }
+          }
+        }
+
+        if (streamError) {
+          throw new TranslationError('api_error', streamError);
+        }
+
+        const translatedText = (
+          donePayload?.translatedText ??
+          donePayload?.translation ??
+          accumulated
+        ).trim();
+        if (!translatedText) {
+          throw new TranslationError('api_error', 'Server returned an empty translation.');
+        }
+
+        const detectedSource = donePayload?.detectedSourceLocale ?? inferred.sourceLocale;
+        const resolvedTarget = donePayload?.resolvedTargetLocale ?? inferred.targetLocale;
+        const speaker: SpeakerSide = detectedSource.startsWith('en') ? 'en' : 'local';
+        const latencyMs =
+          typeof donePayload?.latencyMs === 'number' && donePayload.latencyMs > 0
+            ? donePayload.latencyMs
+            : Math.max(1, Math.round(performance.now() - started));
+
+        return {
+          translatedText,
+          detectedSourceLocale: detectedSource,
+          resolvedTargetLocale: resolvedTarget,
+          speaker,
+          adapter: 'gemini',
+          latencyMs,
+          culturalNote: donePayload?.altPhrase?.trim() || undefined,
+        };
+      }
+
       if (!contentType.includes('application/json')) {
         // Local Vite dev/preview returns HTML or empty body for /api/translate
         return null;
@@ -628,7 +710,9 @@ class ServerTranslateAdapter {
       if (!response.ok) {
         throw new TranslationError(
           'api_error',
-          payload.error || `Server translation error (${response.status}).`
+          response.status === 429
+            ? 'Rate limited (429) — please wait a few seconds and retry.'
+            : payload.error || `Server translation error (${response.status}).`
         );
       }
 
@@ -656,8 +740,16 @@ class ServerTranslateAdapter {
       };
     } catch (err) {
       if (err instanceof TranslationError) throw err;
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw new TranslationError(
+          'api_error',
+          'Translation timed out (12s). Please check your connection and tap Retry.'
+        );
+      }
       // Network/local dev where /api/translate is not mounted: fall through cleanly
       return null;
+    } finally {
+      clearTimeout(timeout);
     }
   }
 }
@@ -862,9 +954,138 @@ class TranslationOrchestrator {
     }
   }
 
+  async translateLiveAudioBlob(
+    blob: Blob,
+    options: {
+      direction: 'auto' | 'en_to_es' | 'es_to_en';
+      englishLocale: EnglishLocale;
+      tone: MexicoTone;
+      timeoutMs?: number;
+    }
+  ): Promise<{
+    transcript: string;
+    translatedText: string;
+    detectedSourceLocale: LocaleCode;
+    resolvedTargetLocale: LocaleCode;
+    speaker: SpeakerSide;
+    detectedVoiceGender: VoiceGender;
+    latencyMs: number;
+  }> {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      throw new TranslationError(
+        'offline',
+        'You are offline. Reconnect to translate spoken audio.'
+      );
+    }
+    if (blob.size < 400) {
+      throw new TranslationError(
+        'api_error',
+        'No clear speech captured. Speak closer to the microphone and try again.'
+      );
+    }
+
+    const started = performance.now();
+    const mimeType = (blob.type || 'audio/webm').split(';')[0].trim().toLowerCase() || 'audio/webm';
+    const file = new File([blob], 'live-utterance', { type: mimeType });
+    const base64Audio = await fileToBase64(file);
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 12_000);
+    try {
+      const response = await fetch('/api/translate-audio', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          audioBase64: base64Audio,
+          mimeType,
+          direction: options.direction,
+          englishLocale: options.englishLocale,
+          tone: options.tone,
+        }),
+      });
+
+      const contentType = response.headers.get('content-type') ?? '';
+      if (!contentType.includes('application/json')) {
+        throw new TranslationError(
+          'api_error',
+          'Live audio translation requires the deployed backend (/api/translate-audio).'
+        );
+      }
+
+      const payload = (await response.json()) as {
+        transcript?: string;
+        translatedText?: string;
+        detectedSourceLocale?: LocaleCode;
+        resolvedTargetLocale?: LocaleCode;
+        detectedVoiceGender?: VoiceGender;
+        latencyMs?: number;
+        error?: string;
+      };
+
+      if (!response.ok) {
+        throw new TranslationError(
+          'api_error',
+          response.status === 429
+            ? 'Rate limited (429) — wait a few seconds and try again.'
+            : payload.error || `Audio translation failed (HTTP ${response.status}).`
+        );
+      }
+
+      const transcript = (payload.transcript ?? '').trim();
+      const translatedText = (payload.translatedText ?? '').trim();
+      if (!transcript && !translatedText) {
+        throw new TranslationError(
+          'api_error',
+          'No clear speech detected in the recording. Please try speaking again.'
+        );
+      }
+
+      const detectedSourceLocale: LocaleCode =
+        payload.detectedSourceLocale ??
+        (options.direction === 'en_to_es' ? options.englishLocale : 'es-MX');
+      const resolvedTargetLocale: LocaleCode =
+        payload.resolvedTargetLocale ??
+        (options.direction === 'en_to_es' ? 'es-MX' : options.englishLocale);
+      const speaker: SpeakerSide = detectedSourceLocale.startsWith('en') ? 'en' : 'local';
+      const latencyMs =
+        typeof payload.latencyMs === 'number' && payload.latencyMs > 0
+          ? payload.latencyMs
+          : Math.max(1, Math.round(performance.now() - started));
+
+      return {
+        transcript: transcript || translatedText,
+        translatedText: translatedText || transcript,
+        detectedSourceLocale,
+        resolvedTargetLocale,
+        speaker,
+        detectedVoiceGender: payload.detectedVoiceGender ?? 'unknown',
+        latencyMs,
+      };
+    } catch (err) {
+      if (err instanceof TranslationError) throw err;
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw new TranslationError(
+          'api_error',
+          'Audio translation timed out (12s). Please tap to retry.'
+        );
+      }
+      throw new TranslationError(
+        'api_error',
+        err instanceof Error ? err.message : 'Could not reach /api/translate-audio.'
+      );
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
   async translate(
     request: TranslationRequest,
-    options: { apiKey: string; model: GeminiModelId }
+    options: {
+      apiKey: string;
+      model: GeminiModelId;
+      onPartialText?: (partial: string) => void;
+    }
   ): Promise<TranslationResult> {
     const trimmedKey = options.apiKey.trim();
     const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
@@ -890,9 +1111,13 @@ class TranslationOrchestrator {
       }
     }
 
-    // 2. Default zero-setup backend: call Vercel serverless /api/translate when online.
+    // 2. Default zero-setup backend: call Vercel serverless /api/translate (SSE streaming when onPartialText given).
     if (isOnline) {
-      const serverResult = await this.serverAdapter.tryTranslate(request, options.model);
+      const serverResult = await this.serverAdapter.tryTranslate(
+        request,
+        options.model,
+        options.onPartialText
+      );
       if (serverResult) {
         return serverResult;
       }

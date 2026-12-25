@@ -15,6 +15,7 @@ interface TranslateBody {
   sourceLang?: string;
   targetLang?: string;
   model?: 'gemini-3.5-flash-lite' | 'gemini-4-hydrogen';
+  stream?: boolean;
   rollingContext?: Array<{ speaker: string; source: string; translated: string }>;
   glossaryTerms?: Array<{ term: string; notes?: string }>;
 }
@@ -147,10 +148,76 @@ export default async function handler(
   const started = Date.now();
   try {
     const ai = new GoogleGenAI({ apiKey });
+
+    // Low-latency SSE streaming path: first words land in < 1s in 1:1 Output Card
+    if (body.stream === true && typeof res.write === 'function') {
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+
+      const streamInstruction = [
+        systemInstruction,
+        'STREAMING OUTPUT RULE: Output ONLY the final natural spoken translation text. Do NOT output JSON, markdown, quotes, or commentary. Preserve all numbers, prices, currencies, and times verbatim.',
+      ].join('\n');
+
+      const streamIter = await ai.interactions.create({
+        model,
+        input: userPrompt,
+        system_instruction: streamInstruction,
+        generation_config: { thinking_level: 'minimal', temperature: 0.2 },
+        stream: true,
+        store: false,
+      });
+
+      let fullText = '';
+      for await (const chunk of streamIter as AsyncIterable<{
+        event_type?: string;
+        delta?: { type?: string; text?: string };
+      }>) {
+        if (chunk?.event_type === 'content.delta' && chunk.delta?.type === 'text' && chunk.delta.text) {
+          const piece = chunk.delta.text;
+          fullText += piece;
+          res.write(`event: delta\ndata: ${JSON.stringify({ delta: piece })}\n\n`);
+        }
+      }
+
+      const cleanedOut = sanitizeOutputText(fullText);
+      if (!cleanedOut) {
+        res.write(
+          `event: error\ndata: ${JSON.stringify({ error: 'Translation unavailable, please try again.' })}\n\n`
+        );
+        res.end();
+        return;
+      }
+
+      // Infer direction accurately when auto-detecting on streamed text
+      const looksSpanish = /[áéíóúñ¿¡]|\b(hola|gracias|por favor|cuánto|dónde|cómo|qué|buenos|tardes|noches|quiero|necesito|puedo|ahorita|junta|está|estoy)\b/i.test(
+        text
+      );
+      const detectedSourceLocale =
+        body.direction === 'auto' ? (looksSpanish ? 'es-MX' : accent) : sourceLang;
+      const resolvedTargetLocale =
+        body.direction === 'auto' ? (looksSpanish ? accent : 'es-MX') : targetLang;
+
+      res.write(
+        `event: done\ndata: ${JSON.stringify({
+          translatedText: cleanedOut,
+          detectedTone: tone,
+          detectedSourceLocale,
+          resolvedTargetLocale,
+          latencyMs: Math.max(1, Date.now() - started),
+        })}\n\n`
+      );
+      res.end();
+      return;
+    }
+
     const interaction = await ai.interactions.create({
       model,
       input: userPrompt,
       system_instruction: systemInstruction,
+      generation_config: { thinking_level: 'minimal', temperature: 0.2 },
       store: false,
       response_format: {
         type: 'text',

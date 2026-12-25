@@ -10,6 +10,7 @@ import {
 interface TranslateAudioBody {
   audioBase64?: string;
   mimeType?: string;
+  direction?: 'auto' | 'en_to_es' | 'es_to_en';
   englishLocale?: 'en-US' | 'en-IN' | 'en-GB' | 'en-AU';
   tone?: 'casual' | 'formal' | 'direct';
 }
@@ -91,25 +92,41 @@ export default async function handler(
       ? body.englishLocale
       : 'en-US';
   const accentLabel = accentDisplayName(englishLocale);
+  const direction =
+    body.direction === 'en_to_es' || body.direction === 'es_to_en' ? body.direction : 'auto';
   const registerText =
-    body.tone === 'formal' ? 'polite formal "usted"' : 'friendly casual "tú"';
+    body.tone === 'formal'
+      ? 'formal polite Mexican Spanish ("usted")'
+      : body.tone === 'direct'
+        ? 'direct, short everyday Mexican Spanish (strip filler words)'
+        : 'friendly casual Mexican Spanish ("tú")';
+
+  const directionRule =
+    direction === 'en_to_es'
+      ? `DIRECTION LOCKED: The speaker is speaking ${accentLabel} (${englishLocale}). Transcribe in English and translate into natural ${registerText} (es-MX).`
+      : direction === 'es_to_en'
+        ? `DIRECTION LOCKED: The speaker is speaking Mexican Spanish (es-MX). Transcribe in Spanish and translate into natural ${accentLabel} (${englishLocale}).`
+        : `AUTO-DETECT LANGUAGE: Detect whether the speaker spoke English (${accentLabel}) or Mexican Spanish (es-MX). If English -> translate into natural ${registerText} (es-MX). If Spanish -> translate into natural ${accentLabel} (${englishLocale}).`;
 
   const started = Date.now();
   try {
     const ai = new GoogleGenAI({ apiKey });
     const interaction = await ai.interactions.create({
       model: 'gemini-3.5-flash-lite',
+      generation_config: { thinking_level: 'minimal', temperature: 0.2 },
       store: false,
       system_instruction: [
-        'You are VBridge, transcribing and translating Mexican Spanish phone calls, voicemails, and WhatsApp voice notes.',
-        `Translate naturally into ${accentLabel} (${englishLocale}) using accent-appropriate vocabulary and preserving all numbers, prices, dates, and addresses verbatim.`,
-        `Provide 2 short, practical suggested Mexican Spanish (es-MX) replies using ${registerText}.`,
+        'You are VBridge, a real-time spoken voice interpreter for everyday English ↔ Mexican Spanish (es-MX).',
+        directionRule,
+        'Handle regional idioms naturally (prepone, flat, petrol, ahorita, junta) and preserve ALL numbers, prices, currencies, dates, and times verbatim (e.g., $450, 1.5, 7:30).',
+        'If the audio contains only silence or unintelligible background noise, return empty transcript and empty translatedText (never hallucinate speech).',
+        `Optionally provide 1-2 short, practical suggested Mexican Spanish (es-MX) replies using ${registerText}.`,
         'Return ONLY valid JSON matching the requested schema.',
       ].join('\n'),
       input: [
         {
           type: 'text',
-          text: `Transcribe this audio message accurately, translate it into ${accentLabel}, and suggest 2 short natural es-MX replies.`,
+          text: 'Transcribe the spoken audio accurately, detect source/target locales, and translate naturally in one step.',
         },
         {
           type: 'audio',
@@ -125,6 +142,14 @@ export default async function handler(
           properties: {
             transcript: { type: 'string' },
             translatedText: { type: 'string' },
+            detectedSourceLocale: {
+              type: 'string',
+              enum: ['en-US', 'en-IN', 'en-GB', 'en-AU', 'es-MX'],
+            },
+            resolvedTargetLocale: {
+              type: 'string',
+              enum: ['en-US', 'en-IN', 'en-GB', 'en-AU', 'es-MX'],
+            },
             suggestedReplies: {
               type: 'array',
               items: { type: 'string' },
@@ -134,7 +159,7 @@ export default async function handler(
               enum: ['male', 'female', 'unknown'],
             },
           },
-          required: ['transcript', 'translatedText', 'suggestedReplies'],
+          required: ['transcript', 'translatedText', 'detectedSourceLocale', 'resolvedTargetLocale'],
         },
       },
     });
@@ -142,7 +167,7 @@ export default async function handler(
     const rawText = interaction.output_text?.trim() ?? '';
     const latencyMs = Math.max(1, Date.now() - started);
     if (!rawText) {
-      res.status(502).json({ error: 'Empty response from Gemini audio engine.' });
+      res.status(502).json({ error: 'Translation unavailable, please try again.' });
       return;
     }
 
@@ -155,6 +180,8 @@ export default async function handler(
       transcript?: string;
       translatedText?: string;
       translation?: string;
+      detectedSourceLocale?: string;
+      resolvedTargetLocale?: string;
       suggestedReplies?: string[];
       detectedVoiceGender?: 'male' | 'female' | 'unknown';
     };
@@ -168,9 +195,16 @@ export default async function handler(
           .slice(0, 2)
       : [];
 
+    const fallbackSource = direction === 'en_to_es' ? englishLocale : 'es-MX';
+    const fallbackTarget = direction === 'en_to_es' ? 'es-MX' : englishLocale;
+    const detectedSourceLocale = parsed.detectedSourceLocale || fallbackSource;
+    const resolvedTargetLocale = parsed.resolvedTargetLocale || fallbackTarget;
+
     res.status(200).json({
-      transcript: transcript || '(No clear speech detected)',
+      transcript,
       translatedText: translatedText || transcript,
+      detectedSourceLocale,
+      resolvedTargetLocale,
       suggestedReplies,
       detectedVoiceGender: parsed.detectedVoiceGender ?? 'unknown',
       latencyMs,

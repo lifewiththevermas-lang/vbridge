@@ -16,6 +16,7 @@ export interface VercelResponseLike {
   status(code: number): VercelResponseLike;
   json(payload: unknown): void;
   setHeader(name: string, value: string | string[]): void;
+  write?(chunk: string): boolean | void;
   end(): void;
 }
 
