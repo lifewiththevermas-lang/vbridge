@@ -166,16 +166,16 @@ test.describe('Bot 1 — Build, Static & PWA Integrity', () => {
     expect(manifest.theme_color).toBe('#0F172A');
     expect(manifest.background_color).toBe('#0F172A');
 
-    const iconSrcs = (manifest.icons ?? []).map((i) => i.src);
+    const iconSrcs = (manifest.icons ?? []).map((i) => i.src.split('?')[0]);
     expect(iconSrcs).toContain('/icon-192.png');
     expect(iconSrcs).toContain('/icon-512.png');
     expect(iconSrcs).toContain('/icon-maskable-512.png');
-    const maskable = (manifest.icons ?? []).find((i) => i.src === '/icon-maskable-512.png');
+    const maskable = (manifest.icons ?? []).find((i) => i.src.startsWith('/icon-maskable-512.png'));
     expect(maskable?.purpose).toBe('maskable');
 
     // All 5 PNG icons return 200 OK with valid PNG signature
     for (const iconPath of REQUIRED_PWA_ICONS) {
-      const res = await request.get(iconPath);
+      const res = await request.get(`${iconPath}?v=37`);
       expect(res.status(), `${iconPath} should return 200`).toBe(200);
       const body = await res.body();
       expect(body.length, `${iconPath} should be non-empty`).toBeGreaterThan(200);
@@ -187,7 +187,7 @@ test.describe('Bot 1 — Build, Static & PWA Integrity', () => {
     const swRes = await request.get('/sw.js');
     expect(swRes.status()).toBe(200);
     const swText = await swRes.text();
-    expect(swText).toContain('vbridge-v36');
+    expect(swText).toContain('vbridge-v37');
     expect(swText).toContain('/icon-maskable-512.png');
     expect(swText).toContain('/apple-touch-icon.png');
     expect(swText).toContain('/favicon.png');
@@ -201,8 +201,8 @@ test.describe('Bot 1 — Build, Static & PWA Integrity', () => {
         .querySelector('link[rel="icon"][sizes="32x32"]')
         ?.getAttribute('href'),
     }));
-    expect(headIcons.appleTouch).toBe('/apple-touch-icon.png');
-    expect(headIcons.favicon).toBe('/favicon.png');
+    expect(headIcons.appleTouch).toBe('/apple-touch-icon.png?v=37');
+    expect(headIcons.favicon).toBe('/favicon.png?v=37');
 
     expect(watchers.pageErrors).toEqual([]);
     expect(watchers.consoleErrors).toEqual([]);

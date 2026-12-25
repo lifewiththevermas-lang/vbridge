@@ -1,14 +1,14 @@
-const CACHE_NAME = 'vbridge-v36';
+const CACHE_NAME = 'vbridge-v37';
 const APP_SHELL = [
   '/',
   '/index.html',
-  '/manifest.webmanifest',
+  '/manifest.webmanifest?v=37',
   '/icon.svg',
-  '/favicon.png',
-  '/apple-touch-icon.png',
-  '/icon-192.png',
-  '/icon-512.png',
-  '/icon-maskable-512.png',
+  '/favicon.png?v=37',
+  '/apple-touch-icon.png?v=37',
+  '/icon-192.png?v=37',
+  '/icon-512.png?v=37',
+  '/icon-maskable-512.png?v=37',
 ];
 
 self.addEventListener('install', (event) => {
