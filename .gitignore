@@ -20,6 +20,10 @@ yarn-error.log*
 pnpm-debug.log*
 *.log
 
+# Playwright traces / raw results (reports/enterprise-qa-report.md is kept shareable)
+test-results/
+playwright-report/
+
 # Editor & OS
 .DS_Store
 Thumbs.db

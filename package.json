@@ -7,7 +7,11 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "tsc --noEmit",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:e2e": "playwright test",
+    "test:ai-judge": "tsx tests/ai-judge.ts",
+    "test:report": "tsx tests/generate-enterprise-report.ts",
+    "test:bot": "npm run build && npm run test:e2e && npm run test:ai-judge && npm run test:report"
   },
   "dependencies": {
     "@google/genai": "^3.5.0",
@@ -18,11 +22,14 @@
     "react-dom": "^19.1.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/vite": "^4.1.4",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
     "@vitejs/plugin-react": "^4.4.1",
     "tailwindcss": "^4.1.4",
+    "tsx": "^4.23.16",
     "typescript": "~5.8.3",
     "vite": "^6.3.2"
   }
