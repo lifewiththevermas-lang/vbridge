@@ -419,16 +419,20 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   return (
     <div
-      className="h-[100dvh] max-h-[100dvh] overflow-hidden vb-canvas flex flex-col justify-between p-3 gap-2"
+      className="h-[100dvh] max-h-[100dvh] overflow-hidden vb-canvas flex flex-col justify-center items-center px-4 py-5"
       style={{
-        paddingTop: 'max(0.75rem, env(safe-area-inset-top))',
-        paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))',
+        paddingTop: 'max(1.25rem, env(safe-area-inset-top))',
+        paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))',
       }}
     >
-      {/* Vertically Centered Brand Header + Auth Card (zero awkward gap) */}
-      <main className="flex-1 min-h-0 w-full max-w-md mx-auto flex flex-col justify-center gap-4 my-auto overflow-hidden">
-        {/* Compact Brand Header with Soft Radial Teal/Gold Ambient Glow */}
-        <div className="shrink-0 text-center space-y-1.5">
+      {/* Single Vertically Centered Column: Brand Header + Auth Card + Disclaimer Footer */}
+      <main
+        className={`w-full max-w-md max-h-full flex flex-col items-center justify-center transition-all duration-200 ${
+          tab === 'signup' ? 'gap-3.5 sm:gap-4' : 'gap-7 sm:gap-8'
+        }`}
+      >
+        {/* 1. Compact Brand Header with Soft Radial Teal/Gold Ambient Glow */}
+        <div className="shrink-0 text-center space-y-2">
           <div className="relative inline-flex items-center justify-center gap-2.5">
             <span
               aria-hidden="true"
@@ -451,7 +455,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           </p>
         </div>
 
-        <section className="vb-card rounded-2xl p-4 shadow-2xl space-y-3 max-h-full overflow-y-auto transition-all duration-200">
+        {/* 2. Auth Card */}
+        <section className="w-full min-h-0 vb-card rounded-2xl p-4 shadow-2xl space-y-3 overflow-y-auto transition-all duration-200">
           {!isSupabaseConfigured && (
             <div
               role="status"
@@ -1034,37 +1039,37 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             </div>
           )}
         </section>
-      </main>
 
-      {/* Compact Above-the-Fold Disclaimer + SUM & SAN LAB Branding */}
-      <footer className="shrink-0 w-full max-w-md mx-auto pt-1 flex flex-col items-center gap-1.5 text-center">
-        <p className="text-[10px] vb-text-muted leading-snug px-1">
-          VBridge provides AI-assisted real-time translation for everyday communication and is not
-          a certified medical, legal, or emergency interpreter.
-        </p>
-        <div className="flex items-center justify-center gap-2">
-          <SumSanBadge variant="compact" />
-          {(() => {
-            try {
-              if (window.localStorage.getItem('vbridge_admin_device') === 'true') {
-                return (
-                  <button
-                    type="button"
-                    onClick={onOpenAdmin}
-                    className="text-[10px] vb-text-muted hover:text-teal-400 px-1 py-0.5 rounded cursor-pointer"
-                    aria-label="Open admin console"
-                  >
-                    Admin
-                  </button>
-                );
+        {/* 3. Balanced Disclaimer + SUM & SAN LAB Footer (paired cleanly below card) */}
+        <footer className="shrink-0 w-full flex flex-col items-center gap-1.5 text-center">
+          <p className="text-[10px] vb-text-muted leading-snug px-1">
+            VBridge provides AI-assisted real-time translation for everyday communication and is not
+            a certified medical, legal, or emergency interpreter.
+          </p>
+          <div className="flex items-center justify-center gap-2">
+            <SumSanBadge variant="compact" />
+            {(() => {
+              try {
+                if (window.localStorage.getItem('vbridge_admin_device') === 'true') {
+                  return (
+                    <button
+                      type="button"
+                      onClick={onOpenAdmin}
+                      className="text-[10px] vb-text-muted hover:text-teal-400 px-1 py-0.5 rounded cursor-pointer"
+                      aria-label="Open admin console"
+                    >
+                      Admin
+                    </button>
+                  );
+                }
+              } catch {
+                // ignore
               }
-            } catch {
-              // ignore
-            }
-            return null;
-          })()}
-        </div>
-      </footer>
+              return null;
+            })()}
+          </div>
+        </footer>
+      </main>
     </div>
   );
 };
