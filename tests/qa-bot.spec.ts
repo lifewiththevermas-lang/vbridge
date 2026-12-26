@@ -103,12 +103,20 @@ function attachConsoleWatchers(page: Page): {
 async function enterAsGuest(page: Page): Promise<void> {
   await page.goto('/', { waitUntil: 'domcontentloaded' });
   const guestBtn = page.getByRole('button', { name: /Continue as Guest|Continuar como invitado/i });
-  if (await guestBtn.isVisible({ timeout: 5000 }).catch(() => false)) {
+  const guestVisible = await guestBtn
+    .waitFor({ state: 'visible', timeout: 10_000 })
+    .then(() => true)
+    .catch(() => false);
+  if (guestVisible) {
     await guestBtn.click();
   }
-  // Dismiss first-time welcome guide if shown
+  // Dismiss first-time / guest onboarding guide if shown
   const startBtn = page.getByRole('button', { name: /Start Translating|Comenzar a traducir/i });
-  if (await startBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
+  const startVisible = await startBtn
+    .waitFor({ state: 'visible', timeout: 5000 })
+    .then(() => true)
+    .catch(() => false);
+  if (startVisible) {
     await startBtn.click();
   }
   await expect(page.getByRole('tablist', { name: /Scenario mode/i })).toBeVisible({
