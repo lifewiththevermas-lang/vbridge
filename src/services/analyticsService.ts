@@ -82,6 +82,7 @@ const MAX_LOCAL_EVENTS = 300;
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
 let supabaseTableMissing = false;
+let supabaseInsertBlocked = false;
 const hashedUserKeyCache = new Map<string, string>();
 
 export function mapMexicoToneToUsageTone(tone?: MexicoTone | null): UsageTone | undefined {
@@ -164,6 +165,24 @@ function appendLocalEvent(record: UsageEventRecord): void {
   } catch {
     // ignore storage quota errors
   }
+}
+
+function isUnauthorizedOrRlsError(
+  err: { code?: string; message?: string; status?: number } | null
+): boolean {
+  if (!err) return false;
+  const code = String(err.code ?? '');
+  const msg = String(err.message ?? '').toLowerCase();
+  return (
+    err.status === 401 ||
+    err.status === 403 ||
+    code === '42501' ||
+    code === 'PGRST301' ||
+    msg.includes('row-level security') ||
+    msg.includes('unauthorized') ||
+    msg.includes('jwt') ||
+    msg.includes('permission denied')
+  );
 }
 
 function isMissingTableError(err: { code?: string; message?: string } | null): boolean {
@@ -271,14 +290,22 @@ class AnalyticsService {
         !isSupabaseConfigured ||
         !supabase ||
         supabaseTableMissing ||
+        supabaseInsertBlocked ||
         (typeof navigator !== 'undefined' && navigator.onLine === false)
       ) {
         return;
       }
 
       const { error } = await supabase.from('usage_events').insert(record);
-      if (error && isMissingTableError(error)) {
-        supabaseTableMissing = true;
+      if (error) {
+        if (isMissingTableError(error)) {
+          supabaseTableMissing = true;
+        } else if (
+          isUnauthorizedOrRlsError(error as { code?: string; message?: string; status?: number })
+        ) {
+          // Quietly stop retrying guest/unauthenticated 401 (42501) inserts for this session
+          supabaseInsertBlocked = true;
+        }
       }
     } catch {
       // Strictly silent — analytics must never throw or emit console errors

@@ -112,7 +112,7 @@ async function run(): Promise<void> {
       translation = (json.translatedText ?? json.translation ?? '').trim();
     } else {
       const gen = await ai.interactions.create({
-        model: 'gemini-3.5-flash-lite',
+        model: 'gemini-2.5-flash-lite',
         system_instruction: `You are VBridge, an expert real-time Mexican Spanish (es-MX) interpreter. Source English accent: ${c.accent}. Register: ${c.tone === 'formal' ? 'Usted (formal)' : 'Tú (casual)'}. Preserve all numbers, prices, currencies, and times verbatim. Return ONLY strict JSON: {"translatedText":"..."}`,
         input: c.text,
         generation_config: { thinking_level: 'minimal', temperature: 0.2 },
@@ -132,7 +132,7 @@ async function run(): Promise<void> {
     ].join('\n');
 
     const verdict = await ai.interactions.create({
-      model: 'gemini-3.5-flash-lite',
+      model: 'gemini-2.5-flash-lite',
       input: judgePrompt,
       generation_config: { thinking_level: 'minimal', temperature: 0.1 },
       store: false,

@@ -14,7 +14,7 @@ interface TranslateBody {
   tone?: 'casual' | 'formal' | 'direct';
   sourceLang?: string;
   targetLang?: string;
-  model?: 'gemini-3.5-flash-lite' | 'gemini-4-hydrogen';
+  model?: 'gemini-2.5-flash-lite' | 'gemini-2.5-flash';
   stream?: boolean;
   rollingContext?: Array<{ speaker: string; source: string; translated: string }>;
   glossaryTerms?: Array<{ term: string; notes?: string }>;
@@ -98,7 +98,7 @@ export default async function handler(
   const targetLang = typeof body.targetLang === 'string' ? body.targetLang : 'es-MX';
   const direction = body.direction ?? 'auto';
   const model =
-    body.model === 'gemini-4-hydrogen' ? 'gemini-4-hydrogen' : 'gemini-3.5-flash-lite';
+    body.model === 'gemini-2.5-flash' ? 'gemini-2.5-flash' : 'gemini-2.5-flash-lite';
 
   const accentName = accentDisplayName(accent);
   const registerLine =
@@ -161,56 +161,82 @@ export default async function handler(
         'STREAMING OUTPUT RULE: Output ONLY the final natural spoken translation text. Do NOT output JSON, markdown, quotes, or commentary. Preserve all numbers, prices, currencies, and times verbatim.',
       ].join('\n');
 
-      const streamIter = await ai.interactions.create({
-        model,
-        input: userPrompt,
-        system_instruction: streamInstruction,
-        generation_config: { thinking_level: 'minimal', temperature: 0.2 },
-        stream: true,
-        store: false,
-      });
+      try {
+        const streamIter = await ai.interactions.create({
+          model,
+          input: userPrompt,
+          system_instruction: streamInstruction,
+          generation_config: { thinking_level: 'minimal', temperature: 0.2 },
+          stream: true,
+          store: false,
+        });
 
-      let fullText = '';
-      for await (const chunk of streamIter as AsyncIterable<{
-        event_type?: string;
-        delta?: { type?: string; text?: string };
-      }>) {
-        if (chunk?.event_type === 'content.delta' && chunk.delta?.type === 'text' && chunk.delta.text) {
-          const piece = chunk.delta.text;
-          fullText += piece;
-          res.write(`event: delta\ndata: ${JSON.stringify({ delta: piece })}\n\n`);
+        let fullText = '';
+        for await (const chunk of streamIter as AsyncIterable<{
+          event_type?: string;
+          delta?: { type?: string; text?: string };
+        }>) {
+          if (chunk?.event_type === 'content.delta' && chunk.delta?.type === 'text' && chunk.delta.text) {
+            const piece = chunk.delta.text;
+            fullText += piece;
+            res.write(`event: delta\ndata: ${JSON.stringify({ delta: piece })}\n\n`);
+          }
         }
-      }
 
-      const cleanedOut = sanitizeOutputText(fullText);
-      if (!cleanedOut) {
+        const cleanedOut = sanitizeOutputText(fullText);
+        if (!cleanedOut) {
+          console.error(`[translate] empty SSE stream model=${model} latencyMs=${Date.now() - started}`);
+          res.write(
+            `event: error\ndata: ${JSON.stringify({ error: 'Translation returned an empty response. Please try again.' })}\n\n`
+          );
+          res.end();
+          return;
+        }
+
+        // Infer direction accurately when auto-detecting on streamed text
+        const looksSpanish = /[áéíóúñ¿¡]|\b(hola|gracias|por favor|cuánto|dónde|cómo|qué|buenos|tardes|noches|quiero|necesito|puedo|ahorita|junta|está|estoy)\b/i.test(
+          text
+        );
+        const detectedSourceLocale =
+          body.direction === 'auto' ? (looksSpanish ? 'es-MX' : accent) : sourceLang;
+        const resolvedTargetLocale =
+          body.direction === 'auto' ? (looksSpanish ? accent : 'es-MX') : targetLang;
+
         res.write(
-          `event: error\ndata: ${JSON.stringify({ error: 'Translation unavailable, please try again.' })}\n\n`
+          `event: done\ndata: ${JSON.stringify({
+            translatedText: cleanedOut,
+            detectedTone: tone,
+            detectedSourceLocale,
+            resolvedTargetLocale,
+            latencyMs: Math.max(1, Date.now() - started),
+          })}\n\n`
+        );
+        res.end();
+        return;
+      } catch (streamErr) {
+        const errObj = streamErr as { status?: number; code?: number; message?: string };
+        const status =
+          typeof errObj?.status === 'number'
+            ? errObj.status
+            : typeof errObj?.code === 'number'
+              ? errObj.code
+              : 502;
+        const rawMsg = streamErr instanceof Error ? streamErr.message : 'Upstream stream error';
+        console.error(
+          `[translate] SSE stream error status=${status} model=${model} latencyMs=${Date.now() - started} error=${rawMsg}`
+        );
+        const friendlyError =
+          status === 429
+            ? 'Rate limited (429) — please wait a few seconds and try again.'
+            : status === 401 || status === 403
+              ? `Gemini API key rejected (HTTP ${status}).`
+              : 'Translation unavailable, please try again.';
+        res.write(
+          `event: error\ndata: ${JSON.stringify({ error: friendlyError, status })}\n\n`
         );
         res.end();
         return;
       }
-
-      // Infer direction accurately when auto-detecting on streamed text
-      const looksSpanish = /[áéíóúñ¿¡]|\b(hola|gracias|por favor|cuánto|dónde|cómo|qué|buenos|tardes|noches|quiero|necesito|puedo|ahorita|junta|está|estoy)\b/i.test(
-        text
-      );
-      const detectedSourceLocale =
-        body.direction === 'auto' ? (looksSpanish ? 'es-MX' : accent) : sourceLang;
-      const resolvedTargetLocale =
-        body.direction === 'auto' ? (looksSpanish ? accent : 'es-MX') : targetLang;
-
-      res.write(
-        `event: done\ndata: ${JSON.stringify({
-          translatedText: cleanedOut,
-          detectedTone: tone,
-          detectedSourceLocale,
-          resolvedTargetLocale,
-          latencyMs: Math.max(1, Date.now() - started),
-        })}\n\n`
-      );
-      res.end();
-      return;
     }
 
     const interaction = await ai.interactions.create({

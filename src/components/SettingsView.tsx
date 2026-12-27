@@ -35,14 +35,14 @@ interface SettingsViewProps {
 
 const MODEL_OPTIONS: DropdownOption<GeminiModelId>[] = [
   {
-    value: 'gemini-3.5-flash-lite',
-    label: 'Gemini 3.5 Flash-Lite',
+    value: 'gemini-2.5-flash-lite',
+    label: 'Gemini 2.5 Flash-Lite',
     badge: 'Fastest',
     description: 'Ultra-low latency for real-time voice conversations & dialects.',
   },
   {
-    value: 'gemini-4-hydrogen',
-    label: 'Gemini 4 Hydrogen',
+    value: 'gemini-2.5-flash',
+    label: 'Gemini 2.5 Flash',
     badge: 'Balanced',
     description: 'Higher nuance for complex medical, formal, or Chhattisgarhi idioms.',
   },

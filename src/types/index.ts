@@ -36,7 +36,7 @@ export type PipelineStatus =
 
 export type ThemeMode = 'dark' | 'light';
 
-export type GeminiModelId = 'gemini-3.5-flash-lite' | 'gemini-4-hydrogen';
+export type GeminiModelId = 'gemini-2.5-flash-lite' | 'gemini-2.5-flash';
 
 export type VoiceGender = 'male' | 'female' | 'unknown';
 
