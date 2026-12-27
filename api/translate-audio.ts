@@ -116,20 +116,58 @@ export default async function handler(
       'gemini-2.5-flash',
     ];
 
-    let interaction: Awaited<ReturnType<typeof ai.interactions.create>> | null = null;
+    const audioSystemInstruction = [
+      'You are VBridge, transcribing and translating spoken English ↔ Mexican Spanish (es-MX) conversations, phone calls, and voice notes.',
+      directionRule,
+      'Preserve all numbers, prices, currencies, dates, times, and addresses verbatim.',
+      `Optionally provide 1-2 short, practical suggested Mexican Spanish (es-MX) replies using ${registerText}.`,
+      'Return ONLY valid JSON with keys: {"transcript":"...","translatedText":"...","detectedSourceLocale":"en-US|en-IN|en-GB|en-AU|es-MX","resolvedTargetLocale":"en-US|en-IN|en-GB|en-AU|es-MX","suggestedReplies":["..."],"detectedVoiceGender":"male|female|unknown"}.',
+    ].join('\n');
+
+    let rawText = '';
     let lastErr: unknown = null;
     for (const candidateModel of candidateModels) {
+      // 1. Try universal GA generateContent with inlineData audio
       try {
-        interaction = await ai.interactions.create({
+        const genRes = await ai.models.generateContent({
+          model: candidateModel,
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: 'Transcribe this audio accurately, detect source/target locales, and translate naturally.',
+                },
+                {
+                  inlineData: {
+                    data: audioBase64,
+                    mimeType,
+                  },
+                },
+              ],
+            },
+          ],
+          config: {
+            systemInstruction: audioSystemInstruction,
+            temperature: 0.2,
+            responseMimeType: 'application/json',
+          },
+        });
+        rawText = (genRes.text ?? '').trim();
+        if (rawText) break;
+      } catch (err) {
+        lastErr = err;
+        console.error(
+          `[translate-audio] generateContent model=${candidateModel} failed: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+
+      // 2. Fallback to interactions.create
+      try {
+        const interaction = await ai.interactions.create({
           model: candidateModel,
           store: false,
-          system_instruction: [
-            'You are VBridge, transcribing and translating spoken English ↔ Mexican Spanish (es-MX) conversations, phone calls, and voice notes.',
-            directionRule,
-            'Preserve all numbers, prices, currencies, dates, times, and addresses verbatim.',
-            `Optionally provide 1-2 short, practical suggested Mexican Spanish (es-MX) replies using ${registerText}.`,
-            'Return ONLY valid JSON matching the requested schema.',
-          ].join('\n'),
+          system_instruction: audioSystemInstruction,
           input: [
             {
               type: 'text',
@@ -141,53 +179,20 @@ export default async function handler(
               mime_type: mimeType,
             },
           ],
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: {
-              type: 'object',
-              properties: {
-                transcript: { type: 'string' },
-                translatedText: { type: 'string' },
-                detectedSourceLocale: {
-                  type: 'string',
-                  enum: ['en-US', 'en-IN', 'en-GB', 'en-AU', 'es-MX'],
-                },
-                resolvedTargetLocale: {
-                  type: 'string',
-                  enum: ['en-US', 'en-IN', 'en-GB', 'en-AU', 'es-MX'],
-                },
-                suggestedReplies: {
-                  type: 'array',
-                  items: { type: 'string' },
-                },
-                detectedVoiceGender: {
-                  type: 'string',
-                  enum: ['male', 'female', 'unknown'],
-                },
-              },
-              required: ['transcript', 'translatedText'],
-            },
-          },
         });
-        break;
+        rawText = (interaction.output_text ?? '').trim();
+        if (rawText) break;
       } catch (err) {
         lastErr = err;
         console.error(
-          `[translate-audio] model=${candidateModel} failed: ${err instanceof Error ? err.message : String(err)}`
+          `[translate-audio] interactions.create model=${candidateModel} failed: ${err instanceof Error ? err.message : String(err)}`
         );
       }
     }
 
-    if (!interaction) {
-      throw lastErr ?? new Error('No Gemini audio model succeeded');
-    }
-
-    const rawText = interaction.output_text?.trim() ?? '';
     const latencyMs = Math.max(1, Date.now() - started);
     if (!rawText) {
-      res.status(502).json({ error: 'Empty response from Gemini audio engine.' });
-      return;
+      throw lastErr ?? new Error('Empty response from Gemini audio engine.');
     }
 
     const jsonCandidate = rawText

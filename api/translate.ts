@@ -129,7 +129,7 @@ export default async function handler(
     registerLine,
     directionLine,
     glossaryBlock,
-    'Return ONLY valid JSON matching the requested schema.',
+    'Return ONLY valid JSON with keys: {"translatedText":"...","detectedTone":"casual|formal|direct","detectedSourceLocale":"en-US|en-IN|en-GB|en-AU|es-MX","resolvedTargetLocale":"en-US|en-IN|en-GB|en-AU|es-MX"}.',
   ]
     .filter(Boolean)
     .join('\n');
@@ -152,64 +152,49 @@ export default async function handler(
         ? ['gemini-2.5-flash', 'gemini-2.5-flash-lite']
         : ['gemini-2.5-flash-lite', 'gemini-2.5-flash'];
 
-    let interaction: Awaited<ReturnType<typeof ai.interactions.create>> | null = null;
+    let rawText = '';
     let lastErr: unknown = null;
     for (const candidateModel of candidateModels) {
+      // 1. Try universal GA generateContent (100% supported for gemini-2.5-flash-lite & gemini-2.5-flash)
       try {
-        interaction = await ai.interactions.create({
+        const genRes = await ai.models.generateContent({
+          model: candidateModel,
+          contents: userPrompt,
+          config: {
+            systemInstruction,
+            temperature: 0.2,
+            responseMimeType: 'application/json',
+          },
+        });
+        rawText = (genRes.text ?? '').trim();
+        if (rawText) break;
+      } catch (err) {
+        lastErr = err;
+        console.error(
+          `[translate] generateContent model=${candidateModel} failed: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+
+      // 2. Fallback to interactions.create without response_format restrictions
+      try {
+        const interaction = await ai.interactions.create({
           model: candidateModel,
           input: userPrompt,
           system_instruction: systemInstruction,
           store: false,
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: {
-              type: 'object',
-              properties: {
-                translatedText: {
-                  type: 'string',
-                  description: 'Natural, spoken translation ready for Text-to-Speech.',
-                },
-                detectedTone: {
-                  type: 'string',
-                  enum: ['casual', 'formal', 'direct'],
-                  description: 'Detected or applied conversational register.',
-                },
-                altPhrase: {
-                  type: 'string',
-                  description: 'Optional concise alternative phrasing in the target language.',
-                },
-                detectedSourceLocale: {
-                  type: 'string',
-                  enum: ['en-US', 'en-IN', 'en-GB', 'en-AU', 'es-MX'],
-                },
-                resolvedTargetLocale: {
-                  type: 'string',
-                  enum: ['en-US', 'en-IN', 'en-GB', 'en-AU', 'es-MX'],
-                },
-              },
-              required: ['translatedText', 'detectedTone'],
-            },
-          },
         });
-        break;
+        rawText = (interaction.output_text ?? '').trim();
+        if (rawText) break;
       } catch (err) {
         lastErr = err;
         console.error(
-          `[translate] model=${candidateModel} failed: ${err instanceof Error ? err.message : String(err)}`
+          `[translate] interactions.create model=${candidateModel} failed: ${err instanceof Error ? err.message : String(err)}`
         );
       }
     }
 
-    if (!interaction) {
-      throw lastErr ?? new Error('No Gemini model succeeded');
-    }
-
-    const rawText = interaction.output_text?.trim() ?? '';
     if (!rawText) {
-      res.status(502).json({ error: 'Gemini returned an empty response.' });
-      return;
+      throw lastErr ?? new Error('Gemini returned an empty response.');
     }
 
     const jsonCandidate = rawText
