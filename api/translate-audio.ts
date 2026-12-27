@@ -1,4 +1,4 @@
-import { GoogleGenAI } from '@google/genai';
+﻿import { GoogleGenAI } from '@google/genai';
 import {
   MAX_AUDIO_BASE64_CHARS,
   VercelRequestLike,
@@ -96,79 +96,97 @@ export default async function handler(
     body.direction === 'en_to_es' || body.direction === 'es_to_en' ? body.direction : 'auto';
   const registerText =
     body.tone === 'formal'
-      ? 'formal polite Mexican Spanish ("usted")'
+      ? 'polite formal Mexican Spanish ("usted")'
       : body.tone === 'direct'
-        ? 'direct, short everyday Mexican Spanish (strip filler words)'
+        ? 'direct, short everyday Mexican Spanish'
         : 'friendly casual Mexican Spanish ("tú")';
 
   const directionRule =
     direction === 'en_to_es'
-      ? `DIRECTION LOCKED: The speaker is speaking ${accentLabel} (${englishLocale}). Transcribe in English and translate into natural ${registerText} (es-MX).`
+      ? `DIRECTION LOCKED: Speaker is speaking ${accentLabel} (${englishLocale}). Transcribe in English and translate into natural ${registerText} (es-MX).`
       : direction === 'es_to_en'
-        ? `DIRECTION LOCKED: The speaker is speaking Mexican Spanish (es-MX). Transcribe in Spanish and translate into natural ${accentLabel} (${englishLocale}).`
-        : `AUTO-DETECT LANGUAGE: Detect whether the speaker spoke English (${accentLabel}) or Mexican Spanish (es-MX). If English -> translate into natural ${registerText} (es-MX). If Spanish -> translate into natural ${accentLabel} (${englishLocale}).`;
+        ? `DIRECTION LOCKED: Speaker is speaking Mexican Spanish (es-MX). Transcribe in Spanish and translate into natural ${accentLabel} (${englishLocale}).`
+        : `AUTO-DETECT LANGUAGE: Detect whether the speaker spoke English (${accentLabel}) or Mexican Spanish (es-MX). If English -> translate into ${registerText} (es-MX). If Spanish -> translate into natural ${accentLabel} (${englishLocale}).`;
 
   const started = Date.now();
-  const uploadBytes = Math.round((audioBase64.length * 3) / 4);
   try {
     const ai = new GoogleGenAI({ apiKey });
-    const interaction = await ai.interactions.create({
-      model: 'gemini-2.5-flash-lite',
-      generation_config: { thinking_level: 'minimal', temperature: 0.2 },
-      store: false,
-      system_instruction: [
-        'You are VBridge, a real-time spoken voice interpreter for everyday English ↔ Mexican Spanish (es-MX).',
-        directionRule,
-        'Handle regional idioms naturally (prepone, flat, petrol, ahorita, junta) and preserve ALL numbers, prices, currencies, dates, and times verbatim (e.g., $450, 1.5, 7:30).',
-        'If the audio contains only silence or unintelligible background noise, return empty transcript and empty translatedText (never hallucinate speech).',
-        `Optionally provide 1-2 short, practical suggested Mexican Spanish (es-MX) replies using ${registerText}.`,
-        'Return ONLY valid JSON matching the requested schema.',
-      ].join('\n'),
-      input: [
-        {
-          type: 'text',
-          text: 'Transcribe the spoken audio accurately, detect source/target locales, and translate naturally in one step.',
-        },
-        {
-          type: 'audio',
-          data: audioBase64,
-          mime_type: mimeType,
-        },
-      ],
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            transcript: { type: 'string' },
-            translatedText: { type: 'string' },
-            detectedSourceLocale: {
-              type: 'string',
-              enum: ['en-US', 'en-IN', 'en-GB', 'en-AU', 'es-MX'],
+    const candidateModels: Array<'gemini-2.5-flash-lite' | 'gemini-2.5-flash'> = [
+      'gemini-2.5-flash-lite',
+      'gemini-2.5-flash',
+    ];
+
+    let interaction: Awaited<ReturnType<typeof ai.interactions.create>> | null = null;
+    let lastErr: unknown = null;
+    for (const candidateModel of candidateModels) {
+      try {
+        interaction = await ai.interactions.create({
+          model: candidateModel,
+          store: false,
+          system_instruction: [
+            'You are VBridge, transcribing and translating spoken English ↔ Mexican Spanish (es-MX) conversations, phone calls, and voice notes.',
+            directionRule,
+            'Preserve all numbers, prices, currencies, dates, times, and addresses verbatim.',
+            `Optionally provide 1-2 short, practical suggested Mexican Spanish (es-MX) replies using ${registerText}.`,
+            'Return ONLY valid JSON matching the requested schema.',
+          ].join('\n'),
+          input: [
+            {
+              type: 'text',
+              text: 'Transcribe this audio accurately, detect source/target locales, and translate naturally.',
             },
-            resolvedTargetLocale: {
-              type: 'string',
-              enum: ['en-US', 'en-IN', 'en-GB', 'en-AU', 'es-MX'],
+            {
+              type: 'audio',
+              data: audioBase64,
+              mime_type: mimeType,
             },
-            suggestedReplies: {
-              type: 'array',
-              items: { type: 'string' },
-            },
-            detectedVoiceGender: {
-              type: 'string',
-              enum: ['male', 'female', 'unknown'],
+          ],
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                transcript: { type: 'string' },
+                translatedText: { type: 'string' },
+                detectedSourceLocale: {
+                  type: 'string',
+                  enum: ['en-US', 'en-IN', 'en-GB', 'en-AU', 'es-MX'],
+                },
+                resolvedTargetLocale: {
+                  type: 'string',
+                  enum: ['en-US', 'en-IN', 'en-GB', 'en-AU', 'es-MX'],
+                },
+                suggestedReplies: {
+                  type: 'array',
+                  items: { type: 'string' },
+                },
+                detectedVoiceGender: {
+                  type: 'string',
+                  enum: ['male', 'female', 'unknown'],
+                },
+              },
+              required: ['transcript', 'translatedText'],
             },
           },
-          required: ['transcript', 'translatedText', 'detectedSourceLocale', 'resolvedTargetLocale'],
-        },
-      },
-    });
+        });
+        break;
+      } catch (err) {
+        lastErr = err;
+        console.error(
+          `[translate-audio] model=${candidateModel} failed: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+    }
+
+    if (!interaction) {
+      throw lastErr ?? new Error('No Gemini audio model succeeded');
+    }
 
     const rawText = interaction.output_text?.trim() ?? '';
     const latencyMs = Math.max(1, Date.now() - started);
     if (!rawText) {
-      res.status(502).json({ error: 'Translation unavailable, please try again.' });
+      res.status(502).json({ error: 'Empty response from Gemini audio engine.' });
       return;
     }
 
@@ -198,62 +216,17 @@ export default async function handler(
 
     const fallbackSource = direction === 'en_to_es' ? englishLocale : 'es-MX';
     const fallbackTarget = direction === 'en_to_es' ? 'es-MX' : englishLocale;
-    const detectedSourceLocale = parsed.detectedSourceLocale || fallbackSource;
-    const resolvedTargetLocale = parsed.resolvedTargetLocale || fallbackTarget;
-
-    console.info(
-      `[translate-audio] ok uploadBytes=${uploadBytes} mime=${mimeType} latencyMs=${latencyMs} dir=${direction}`
-    );
 
     res.status(200).json({
       transcript,
       translatedText: translatedText || transcript,
-      detectedSourceLocale,
-      resolvedTargetLocale,
+      detectedSourceLocale: parsed.detectedSourceLocale || fallbackSource,
+      resolvedTargetLocale: parsed.resolvedTargetLocale || fallbackTarget,
       suggestedReplies,
       detectedVoiceGender: parsed.detectedVoiceGender ?? 'unknown',
       latencyMs,
-      uploadBytes,
     });
-  } catch (err) {
-    const latencyMs = Math.max(1, Date.now() - started);
-    const errObj = err as { status?: number; code?: number; message?: string };
-    const status =
-      typeof errObj?.status === 'number'
-        ? errObj.status
-        : typeof errObj?.code === 'number'
-          ? errObj.code
-          : 502;
-    const rawMsg = err instanceof Error ? err.message : 'Unknown upstream error';
-    console.error(
-      `[translate-audio] failed status=${status} uploadBytes=${uploadBytes} mime=${mimeType} latencyMs=${latencyMs} error=${rawMsg}`
-    );
-
-    if (status === 429) {
-      res.status(429).json({
-        error: 'Rate limited (429) — please wait a few seconds and tap Retry.',
-        code: 'rate_limited',
-        latencyMs,
-        uploadBytes,
-      });
-      return;
-    }
-
-    if (status === 401 || status === 403) {
-      res.status(status).json({
-        error: `Gemini API key rejected (HTTP ${status}).`,
-        code: 'invalid_api_key',
-        latencyMs,
-        uploadBytes,
-      });
-      return;
-    }
-
-    res.status(status >= 400 && status < 600 ? status : 502).json({
-      error: `Audio translation failed (HTTP ${status}). Please tap Retry.`,
-      code: 'upstream_error',
-      latencyMs,
-      uploadBytes,
-    });
+  } catch {
+    res.status(502).json({ error: 'Translation unavailable, please try again.' });
   }
 }
