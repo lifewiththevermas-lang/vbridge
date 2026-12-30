@@ -124,82 +124,91 @@ export default async function handler(
     songContextRule,
     continuityRule,
     '6. PURE INSTRUMENTAL / BEAT / CROWD NOISE RULE: If the clip is pure beat, bass drop, or crowd noise with NO intelligible sung lyrics, return { "detected": false, "lines": [] }. NEVER invent or hallucinate fake lyrics!',
-    'Return ONLY valid JSON matching the exact requested schema.',
+    'Return ONLY valid JSON with shape: {"detected":true,"sourceLang":"es|en|mixed","sameLanguage":false,"songTitle":"...","artist":"...","lines":[{"original":"...","translated":"..."}]}.',
   ].join('\n');
 
   const started = Date.now();
   try {
     const ai = new GoogleGenAI({ apiKey });
-    const interaction = await ai.interactions.create({
-      model: 'gemini-2.5-flash-lite',
-      store: false,
-      generation_config: {
-        thinking_level: 'minimal',
-        max_output_tokens: 256,
-      },
-      system_instruction: systemInstruction,
-      input: [
-        {
-          type: 'text',
-          text: `Transcribe and translate only the new sung lyric phrase(s) into ${targetDesc}. Return { "detected": false, "lines": [] } if instrumental/unintelligible.`,
-        },
-        {
-          type: 'audio',
-          data: audioBase64,
-          mime_type: mimeType,
-        },
-      ],
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            detected: {
-              type: 'boolean',
-              description: 'True only when intelligible sung lyrics are heard.',
-            },
-            sourceLang: {
-              type: 'string',
-              enum: ['es', 'en', 'mixed'],
-            },
-            sameLanguage: {
-              type: 'boolean',
-              description: 'True if vocals are already in targetLang.',
-            },
-            songTitle: {
-              type: 'string',
-              description: 'Recognized song title (only if not already provided).',
-            },
-            artist: {
-              type: 'string',
-              description: 'Recognized artist name (only if not already provided).',
-            },
-            lines: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  original: {
-                    type: 'string',
-                    description: 'Original sung lyric phrase.',
-                  },
-                  translated: {
-                    type: 'string',
-                    description: 'Natural translated lyric capturing meaning & vibe.',
+    const envModel = process.env.GEMINI_MODEL?.trim();
+    const candidateModels = Array.from(
+      new Set(
+        [envModel, 'gemini-3.5-flash-lite', 'gemini-3.5-flash'].filter(
+          (m): m is string => Boolean(m)
+        )
+      )
+    );
+
+    const promptText = `Transcribe and translate only the new sung lyric phrase(s) into ${targetDesc}. Return { "detected": false, "lines": [] } if instrumental/unintelligible.`;
+
+    let rawText = '';
+    let lastErr: unknown = null;
+    for (const candidateModel of candidateModels) {
+      try {
+        const genRes = await ai.models.generateContent({
+          model: candidateModel,
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                { text: promptText },
+                {
+                  inlineData: {
+                    data: audioBase64,
+                    mimeType,
                   },
                 },
-                required: ['original', 'translated'],
-              },
+              ],
             },
+          ],
+          config: {
+            systemInstruction,
+            temperature: 0.2,
+            maxOutputTokens: 256,
+            responseMimeType: 'application/json',
           },
-          required: ['detected', 'lines'],
-        },
-      },
-    });
+        });
+        rawText = (genRes.text ?? '').trim();
+        if (rawText) break;
+      } catch (err) {
+        lastErr = err;
+        console.error(
+          `[party-lyrics] generateContent model=${candidateModel} failed: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
 
-    const rawText = interaction.output_text?.trim() ?? '';
+      try {
+        const interaction = await ai.interactions.create({
+          model: candidateModel,
+          store: false,
+          system_instruction: systemInstruction,
+          input: [
+            {
+              type: 'text',
+              text: promptText,
+            },
+            {
+              type: 'audio',
+              data: audioBase64,
+              mime_type: mimeType,
+            },
+          ],
+        });
+        rawText = (interaction.output_text ?? '').trim();
+        if (rawText) break;
+      } catch (err) {
+        lastErr = err;
+        console.error(
+          `[party-lyrics] interactions.create model=${candidateModel} failed: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+    }
+
     const latencyMs = Math.max(1, Date.now() - started);
+
+    if (!rawText && lastErr) {
+      throw lastErr;
+    }
 
     if (!rawText) {
       res.status(200).json({ detected: false, lines: [], latencyMs });

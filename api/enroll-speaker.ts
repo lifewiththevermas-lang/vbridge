@@ -105,7 +105,7 @@ export default async function handler(
     existingNames.length > 0
       ? `Already enrolled speaker names: ${existingNames.join(', ')}. Avoid returning an exact duplicate unless the speaker clearly gave that name.`
       : '',
-    'Return ONLY valid JSON matching the requested schema.',
+    'Return ONLY valid JSON with keys: {"name":"...","voiceProfile":"..."}.',
   ]
     .filter(Boolean)
     .join('\n');
@@ -113,42 +113,82 @@ export default async function handler(
   const started = Date.now();
   try {
     const ai = new GoogleGenAI({ apiKey });
-    const interaction = await ai.interactions.create({
-      model: 'gemini-2.5-flash-lite',
-      store: false,
-      system_instruction: systemInstruction,
-      input: [
-        {
-          type: 'text',
-          text: 'Extract the speaker name and concise vocal profile from this 4–5 second enrollment sample.',
-        },
-        {
-          type: 'audio',
-          data: audioBase64,
-          mime_type: mimeType,
-        },
-      ],
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            name: {
-              type: 'string',
-              description: 'Extracted speaker first name (e.g., "Suman", "Carlos").',
-            },
-            voiceProfile: {
-              type: 'string',
-              description: 'Concise acoustic profile (pitch, timbre, cadence, accent cues).',
-            },
-          },
-          required: ['name', 'voiceProfile'],
-        },
-      },
-    });
+    const envModel = process.env.GEMINI_MODEL?.trim();
+    const candidateModels = Array.from(
+      new Set(
+        [envModel, 'gemini-3.5-flash-lite', 'gemini-3.5-flash'].filter(
+          (m): m is string => Boolean(m)
+        )
+      )
+    );
 
-    const rawText = interaction.output_text?.trim() ?? '';
+    let rawText = '';
+    let lastErr: unknown = null;
+    for (const candidateModel of candidateModels) {
+      try {
+        const genRes = await ai.models.generateContent({
+          model: candidateModel,
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: 'Extract the speaker name and concise vocal profile from this 4–5 second enrollment sample.',
+                },
+                {
+                  inlineData: {
+                    data: audioBase64,
+                    mimeType,
+                  },
+                },
+              ],
+            },
+          ],
+          config: {
+            systemInstruction,
+            temperature: 0.2,
+            responseMimeType: 'application/json',
+          },
+        });
+        rawText = (genRes.text ?? '').trim();
+        if (rawText) break;
+      } catch (err) {
+        lastErr = err;
+        console.error(
+          `[enroll-speaker] generateContent model=${candidateModel} failed: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+
+      try {
+        const interaction = await ai.interactions.create({
+          model: candidateModel,
+          store: false,
+          system_instruction: systemInstruction,
+          input: [
+            {
+              type: 'text',
+              text: 'Extract the speaker name and concise vocal profile from this 4–5 second enrollment sample.',
+            },
+            {
+              type: 'audio',
+              data: audioBase64,
+              mime_type: mimeType,
+            },
+          ],
+        });
+        rawText = (interaction.output_text ?? '').trim();
+        if (rawText) break;
+      } catch (err) {
+        lastErr = err;
+        console.error(
+          `[enroll-speaker] interactions.create model=${candidateModel} failed: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+    }
+
+    if (!rawText) {
+      throw lastErr ?? new Error('Empty response from Gemini speaker enrollment.');
+    }
     const latencyMs = Math.max(1, Date.now() - started);
 
     const jsonCandidate = rawText

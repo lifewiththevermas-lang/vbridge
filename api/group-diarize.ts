@@ -186,7 +186,7 @@ export default async function handler(
     '8. OVERLAP / CROSSTALK RULE: NEVER merge two overlapping voices into one mashed sentence. When two or more people speak simultaneously, split them into separate turn objects in order of dominance/clarity and set "overlap": true on every overlapping turn.',
     '9. UNCLEAR AUDIO RULE: If a segment is too garbled, distorted, or noisy (e.g., 4-way shouting/laughter) to transcribe reliably, set "unclear": true and return only what was clearly heard (or "[unclear overlap]") — NEVER invent or hallucinate words.',
     '10. SILENCE & PARTY NOISE RULE: If the main conversation audio contains only music, clinking glasses, laughter without words, breathing, or silence, return { "turns": [] }.',
-    'Return ONLY valid JSON matching the exact requested schema.',
+    'Return ONLY valid JSON with shape: {"turns":[{"speakerId":"...","speakerLabel":"...","originalText":"...","translatedText":"...","language":"es-MX|en-US|en-IN|en-GB|en-AU","overlap":false,"unclear":false}]}.',
   ].join('\n');
 
   const inputParts: Array<
@@ -231,70 +231,65 @@ export default async function handler(
   const started = Date.now();
   try {
     const ai = new GoogleGenAI({ apiKey });
-    const interaction = await ai.interactions.create({
-      model: 'gemini-2.5-flash-lite',
-      store: false,
-      system_instruction: systemInstruction,
-      input: inputParts,
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            turns: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  speakerId: {
-                    type: 'string',
-                    description: 'Matched enrolled speakerId (e.g. SPK_SUMAN_...) or GUEST_1 / GUEST_2.',
-                  },
-                  speakerLabel: {
-                    type: 'string',
-                    description: 'Matched enrolled speaker name (e.g. "Suman") or "Guest 1".',
-                  },
-                  originalText: {
-                    type: 'string',
-                    description: 'Exact heard utterance, or "[unclear overlap]" if unintelligible.',
-                  },
-                  translatedText: {
-                    type: 'string',
-                    description: 'Natural translation into the opposite language.',
-                  },
-                  language: {
-                    type: 'string',
-                    description: 'Detected source BCP-47 language, e.g. es-MX or en-US.',
-                  },
-                  overlap: {
-                    type: 'boolean',
-                    description: 'True if multiple speakers spoke simultaneously during this turn.',
-                  },
-                  unclear: {
-                    type: 'boolean',
-                    description: 'True if audio was garbled/noisy and reliability is low.',
-                  },
-                },
-                required: [
-                  'speakerId',
-                  'speakerLabel',
-                  'originalText',
-                  'translatedText',
-                  'language',
-                  'overlap',
-                  'unclear',
-                ],
-              },
-            },
-          },
-          required: ['turns'],
-        },
-      },
-    });
+    const envModel = process.env.GEMINI_MODEL?.trim();
+    const candidateModels = Array.from(
+      new Set(
+        [envModel, 'gemini-3.5-flash-lite', 'gemini-3.5-flash'].filter(
+          (m): m is string => Boolean(m)
+        )
+      )
+    );
 
-    const rawText = interaction.output_text?.trim() ?? '';
+    const genParts = inputParts.map((part) =>
+      part.type === 'text'
+        ? { text: part.text }
+        : { inlineData: { data: part.data, mimeType: part.mime_type } }
+    );
+
+    let rawText = '';
+    let lastErr: unknown = null;
+    for (const candidateModel of candidateModels) {
+      try {
+        const genRes = await ai.models.generateContent({
+          model: candidateModel,
+          contents: [{ role: 'user', parts: genParts }],
+          config: {
+            systemInstruction,
+            temperature: 0.2,
+            responseMimeType: 'application/json',
+          },
+        });
+        rawText = (genRes.text ?? '').trim();
+        if (rawText) break;
+      } catch (err) {
+        lastErr = err;
+        console.error(
+          `[group-diarize] generateContent model=${candidateModel} failed: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+
+      try {
+        const interaction = await ai.interactions.create({
+          model: candidateModel,
+          store: false,
+          system_instruction: systemInstruction,
+          input: inputParts,
+        });
+        rawText = (interaction.output_text ?? '').trim();
+        if (rawText) break;
+      } catch (err) {
+        lastErr = err;
+        console.error(
+          `[group-diarize] interactions.create model=${candidateModel} failed: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+    }
+
     const latencyMs = Math.max(1, Date.now() - started);
+
+    if (!rawText && lastErr) {
+      throw lastErr;
+    }
 
     if (!rawText) {
       res.status(200).json({ turns: [], latencyMs });

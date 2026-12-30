@@ -148,14 +148,14 @@ function loadUserHistory(user: AuthUser | null): TranscriptTurn[] {
 
 const MODEL_OPTIONS: DropdownOption<GeminiModelId>[] = [
   {
-    value: 'gemini-2.5-flash-lite',
-    label: 'Gemini 2.5 Flash-Lite',
+    value: 'gemini-3.5-flash-lite',
+    label: 'Gemini 3.5 Flash-Lite',
     badge: 'Fastest',
     description: 'Low-latency real-time translation with accent awareness.',
   },
   {
-    value: 'gemini-2.5-flash',
-    label: 'Gemini 2.5 Flash',
+    value: 'gemini-3.5-flash',
+    label: 'Gemini 3.5 Flash',
     badge: 'Balanced',
     description: 'Higher nuance for idioms, medical, or formal phrasing.',
   },
