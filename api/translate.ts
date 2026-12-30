@@ -14,7 +14,7 @@ interface TranslateBody {
   tone?: 'casual' | 'formal' | 'direct';
   sourceLang?: string;
   targetLang?: string;
-  model?: 'gemini-2.5-flash-lite' | 'gemini-2.5-flash';
+  model?: string;
   rollingContext?: Array<{ speaker: string; source: string; translated: string }>;
   glossaryTerms?: Array<{ term: string; notes?: string }>;
 }
@@ -96,8 +96,9 @@ export default async function handler(
   const sourceLang = typeof body.sourceLang === 'string' ? body.sourceLang : accent;
   const targetLang = typeof body.targetLang === 'string' ? body.targetLang : 'es-MX';
   const direction = body.direction ?? 'auto';
-  const model =
-    body.model === 'gemini-2.5-flash' ? 'gemini-2.5-flash' : 'gemini-2.5-flash-lite';
+  const envModel = process.env.GEMINI_MODEL?.trim();
+  const requestedModel =
+    body.model === 'gemini-flash-latest' ? 'gemini-flash-latest' : 'gemini-flash-lite-latest';
 
   const accentName = accentDisplayName(accent);
   const registerLine =
@@ -147,15 +148,18 @@ export default async function handler(
   const started = Date.now();
   try {
     const ai = new GoogleGenAI({ apiKey });
-    const candidateModels: Array<'gemini-2.5-flash-lite' | 'gemini-2.5-flash'> =
-      model === 'gemini-2.5-flash'
-        ? ['gemini-2.5-flash', 'gemini-2.5-flash-lite']
-        : ['gemini-2.5-flash-lite', 'gemini-2.5-flash'];
+    const fallbackOrder =
+      requestedModel === 'gemini-flash-latest'
+        ? ['gemini-flash-latest', 'gemini-flash-lite-latest']
+        : ['gemini-flash-lite-latest', 'gemini-flash-latest'];
+    const candidateModels = Array.from(
+      new Set([envModel, ...fallbackOrder].filter((m): m is string => Boolean(m)))
+    );
 
     let rawText = '';
     let lastErr: unknown = null;
     for (const candidateModel of candidateModels) {
-      // 1. Try universal GA generateContent (100% supported for gemini-2.5-flash-lite & gemini-2.5-flash)
+      // 1. Primary path: universal GA models.generateContent
       try {
         const genRes = await ai.models.generateContent({
           model: candidateModel,

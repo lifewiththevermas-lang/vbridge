@@ -111,10 +111,14 @@ export default async function handler(
   const started = Date.now();
   try {
     const ai = new GoogleGenAI({ apiKey });
-    const candidateModels: Array<'gemini-2.5-flash-lite' | 'gemini-2.5-flash'> = [
-      'gemini-2.5-flash-lite',
-      'gemini-2.5-flash',
-    ];
+    const envModel = process.env.GEMINI_MODEL?.trim();
+    const candidateModels = Array.from(
+      new Set(
+        [envModel, 'gemini-flash-lite-latest', 'gemini-flash-latest'].filter(
+          (m): m is string => Boolean(m)
+        )
+      )
+    );
 
     const audioSystemInstruction = [
       'You are VBridge, transcribing and translating spoken English ↔ Mexican Spanish (es-MX) conversations, phone calls, and voice notes.',
