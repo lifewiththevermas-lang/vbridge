@@ -98,7 +98,7 @@ export default async function handler(
   const direction = body.direction ?? 'auto';
   const envModel = process.env.GEMINI_MODEL?.trim();
   const requestedModel =
-    body.model === 'gemini-flash-latest' ? 'gemini-flash-latest' : 'gemini-flash-lite-latest';
+    body.model === 'gemini-3.5-flash' ? 'gemini-3.5-flash' : 'gemini-3.5-flash-lite';
 
   const accentName = accentDisplayName(accent);
   const registerLine =
@@ -149,9 +149,9 @@ export default async function handler(
   try {
     const ai = new GoogleGenAI({ apiKey });
     const fallbackOrder =
-      requestedModel === 'gemini-flash-latest'
-        ? ['gemini-flash-latest', 'gemini-flash-lite-latest']
-        : ['gemini-flash-lite-latest', 'gemini-flash-latest'];
+      requestedModel === 'gemini-3.5-flash'
+        ? ['gemini-3.5-flash', 'gemini-3.5-flash-lite']
+        : ['gemini-3.5-flash-lite', 'gemini-3.5-flash'];
     const candidateModels = Array.from(
       new Set([envModel, ...fallbackOrder].filter((m): m is string => Boolean(m)))
     );

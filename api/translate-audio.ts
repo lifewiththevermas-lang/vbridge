@@ -114,7 +114,7 @@ export default async function handler(
     const envModel = process.env.GEMINI_MODEL?.trim();
     const candidateModels = Array.from(
       new Set(
-        [envModel, 'gemini-flash-lite-latest', 'gemini-flash-latest'].filter(
+        [envModel, 'gemini-3.5-flash-lite', 'gemini-3.5-flash'].filter(
           (m): m is string => Boolean(m)
         )
       )
